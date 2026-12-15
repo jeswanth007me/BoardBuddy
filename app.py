@@ -17,6 +17,7 @@ from werkzeug.datastructures import CallbackDict
 from flask.sessions import SessionInterface, SessionMixin
 
 from ai import AIProvider, ProviderError
+from ai.consent import ImageConsents
 from ai.ollama import OllamaProvider
 
 
@@ -26,6 +27,7 @@ MODEL = os.environ.get("BOARDBUDDY_MODEL", "gemma3:4b")
 OLLAMA_INFERENCE_LOCK = threading.Lock()
 # Keep both routes local until cloud consent and automatic scan controls exist.
 LOCAL_AI: AIProvider = OllamaProvider(MODEL, OLLAMA_URL, OLLAMA_INFERENCE_LOCK)
+IMAGE_CONSENTS = ImageConsents()
 MAX_IMAGE_BYTES = 8 * 1024 * 1024
 IMAGE_SIGNATURES = {
     "jpeg": (b"\xff\xd8\xff", "image/jpeg"),
@@ -404,9 +406,41 @@ def health():
         return jsonify({"ollama": "error", "model": MODEL, "model_available": False})
 
 
+@app.post("/api/cloud/image-consent")
+@login_required
+def issue_image_consent():
+    # The client hashes its frozen selection. No image is needed to issue consent.
+    data = request.get_json(silent=True)
+    fields = {"provider", "mode", "image_sha256", "consent"}
+    if request.args or not isinstance(data, dict) or set(data) != fields:
+        return jsonify({"error": "Invalid image consent request."}), 400
+    if data["provider"] != "gemini" or data["mode"] != "manual" or data["consent"] is not True:
+        return jsonify({"error": "Explicit manual consent for Gemini is required."}), 403
+    digest = data["image_sha256"]
+    if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
+        return jsonify({"error": "Invalid image SHA-256 digest."}), 400
+    token = IMAGE_CONSENTS.issue(session.sid, data["provider"], digest)
+    return jsonify({"consent_token": token, "expires_in": IMAGE_CONSENTS.ttl})
+
+
 @app.post("/api/analyze")
 @login_required
 def analyze():
+    # Legacy camera timers post only an image and always stay on Ollama.
+    form = request.form
+    provider = form.get("provider", "ollama")
+    if provider not in ("ollama", "gemini"):
+        return jsonify({"error": "Unsupported image provider."}), 403
+    allowed = {"provider", "csrf_token"}
+    if provider == "gemini":
+        allowed.update({"mode", "consent_token"})
+    if (request.args or set(form) - allowed or set(request.files) - {"image"}
+            or any(len(form.getlist(key)) != 1 for key in form)
+            or len(request.files.getlist("image")) > 1):
+        return jsonify({"error": "Invalid image analysis request."}), 400
+    if provider == "gemini" and form.get("mode") != "manual":
+        return jsonify({"error": "Cloud analysis requires a manual selection."}), 403
+
     uploaded = request.files.get("image")
     if uploaded is None or not uploaded.filename:
         return jsonify({"error": "Choose a photo before analyzing."}), 400
@@ -420,6 +454,13 @@ def analyze():
     mime_type = image_mime_type(image_bytes)
     if mime_type is None:
         return jsonify({"error": "Use a JPEG, PNG, or WebP image."}), 415
+
+    if provider == "gemini":
+        token = form.get("consent_token", "")
+        if not token or not IMAGE_CONSENTS.consume(session.sid, provider, image_bytes, token):
+            return jsonify({"error": "Missing, invalid or expired image consent."}), 403
+        # Phase 1B.1 ends here. Never fall through to another provider.
+        return jsonify({"error": "Cloud image inference is disabled."}), 503
 
     prompt = (
         "Inspect this electronics-lab photo. Identify only components that are visibly "
