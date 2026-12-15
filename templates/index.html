@@ -34,7 +34,7 @@
     <main>
       <section class="intro-row" aria-labelledby="page-title">
         <div>
-          <p class="eyebrow">YOUR ELECTRONICS LAB SIDEKICK</p>
+          <p class="eyebrow">YOUR ELECTRONICS LAB TEACHER</p>
           <h1 id="page-title">Make sense of<br class="desktop-break"> what’s on your bench.</h1>
           <p class="intro-copy">Capture parts with your phone or bench camera, confirm your inventory, and get step-by-step guidance for matching builds.</p>
         </div>
@@ -99,30 +99,41 @@
         </div>
       </section>
 
-      <!-- Step 3: Project Recommendations -->
-      <section class="projects-section" aria-labelledby="recommendations-title">
+      <section class="projects-section" id="project-recommendations" aria-labelledby="recommendations-title">
         <div class="section-heading-wide">
-          <div>
-            <p class="step-label">03 / PROJECT RECOMMENDATIONS</p>
-            <h2 id="recommendations-title">What you can build right now</h2>
-            <p class="section-sub">Recommendations are calculated automatically from your confirmed bench inventory.</p>
-          </div>
+          <p class="step-label">03 / CHOOSE AN EXPERIMENT</p>
+          <h2 id="recommendations-title">What would you like to try?</h2>
+          <p class="section-sub" id="plan-status" role="status"></p>
         </div>
-
-        <div class="projects-grid" id="projects-grid" role="list">
-          <!-- Dynamically populated by app.js -->
+        <div id="plan-options" hidden>
+          <div class="projects-grid" id="projects-grid" hidden></div>
+          <details id="catalog">
+            <summary>Browse all available experiments</summary>
+            <ul id="catalog-list"></ul>
+          </details>
         </div>
+        <div id="plan-review" hidden>
+          <h3 id="review-title"></h3>
+          <p class="section-sub" id="review-summary"></p>
+          <p class="section-sub" id="review-parts"></p>
+          <p>Check the exact parts and ratings before wiring. Choosing a plan does not confirm any parts.</p>
+          <button type="button" id="accept-plan" class="project-select-btn is-active">Accept plan</button>
+          <button type="button" id="cancel-plan" class="small-button">Back to experiments</button>
+        </div>
+        <button type="button" id="leave-plan" class="small-button" hidden>Leave plan and keep inventory</button>
+        <p class="inline-message" role="alert" id="plan-error"></p>
       </section>
 
       <!-- Step 4: Active Project Guide & Step-by-Step Safety -->
-      <section class="active-project-section" id="active-project-section" aria-labelledby="active-project-title">
+      <section class="active-project-section" id="active-project-section" aria-labelledby="active-project-title" hidden>
         <div class="project-heading">
           <div>
             <p class="step-label">04 / ACTIVE BUILD GUIDE</p>
-            <h2 id="active-project-title">ESP32 temperature monitor</h2>
-            <p class="project-summary" id="active-project-summary">Loading project details…</p>
+            <h2 id="active-project-title" tabindex="-1"></h2>
+            <p class="project-summary" id="active-project-summary"></p>
+            <a class="camera-link" href="/monitor">Open this plan with BoardBuddy</a>
           </div>
-          <span class="difficulty-tag" id="active-project-difficulty">BEGINNER</span>
+          <span class="difficulty-tag" id="active-project-difficulty"></span>
         </div>
 
         <div class="project-grid">
@@ -147,7 +158,7 @@
             <div class="safety-gate-card">
               <div class="safety-gate-header">
                 <span class="safety-icon-small">⚠️</span>
-                <strong>Pre-Power Safety Verification</strong>
+                <strong>Safety checks before powering on</strong>
               </div>
               <p class="safety-gate-note">Complete these safety checks before wiring and before connecting any power source:</p>
               <ul class="safety-checklist" id="safety-checklist"></ul>
@@ -171,10 +182,10 @@
             <div>
               <p class="step-label">05 / CIRCUIT &amp; WIRING GUIDE</p>
               <h3 id="circuit-guide-title">2D Circuit &amp; Pinout Connection Map</h3>
-              <p class="circuit-guide-subtitle" id="circuit-guide-subtitle">Component-to-pin wiring netlist with live inventory verification</p>
+              <p class="circuit-guide-subtitle" id="circuit-guide-subtitle"></p>
             </div>
             <div class="circuit-header-badges">
-              <span class="circuit-template-badge" id="circuit-template-badge">Verified Reference Circuit</span>
+              <span class="circuit-template-badge" id="circuit-template-badge">Reference circuit</span>
               <span class="circuit-status-badge" id="circuit-status-badge">Checking parts…</span>
             </div>
           </div>
@@ -200,11 +211,8 @@
           </div>
 
           <!-- Component-to-Pin Connection Table -->
-          <div class="circuit-table-wrap">
-            <div class="subheading-row">
-              <h4>Pinout &amp; Wire Netlist</h4>
-              <span class="table-legend-hint">Color-coded jumpers · Live part status</span>
-            </div>
+          <details class="circuit-table-wrap" id="reference-netlist">
+            <summary>Reference pinout and wiring netlist</summary>
             <div class="table-scroll">
               <table class="circuit-connections-table" id="circuit-connections-table">
                 <thead>
@@ -214,7 +222,7 @@
                     <th scope="col">Destination Pin</th>
                     <th scope="col">Wire</th>
                     <th scope="col">Required Part Status</th>
-                    <th scope="col">Verification &amp; Notes</th>
+                    <th scope="col">Reference notes</th>
                   </tr>
                 </thead>
                 <tbody id="circuit-connections-tbody">
@@ -222,7 +230,7 @@
                 </tbody>
               </table>
             </div>
-          </div>
+          </details>
 
           <!-- Troubleshooting & Diagnostics Guide -->
           <div class="troubleshooting-card" id="troubleshooting-card">

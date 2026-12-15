@@ -60,6 +60,15 @@ const suggestionsList = document.querySelector("#suggestions-list");
 const clearInventoryBtn = document.querySelector("#clear-inventory");
 const projectsGrid = document.querySelector("#projects-grid");
 
+const activeSection = document.querySelector("#active-project-section");
+const planOptions = document.querySelector("#plan-options");
+const planReview = document.querySelector("#plan-review");
+const planStatus = document.querySelector("#plan-status");
+const planError = document.querySelector("#plan-error");
+const acceptPlan = document.querySelector("#accept-plan");
+const cancelPlan = document.querySelector("#cancel-plan");
+const leavePlan = document.querySelector("#leave-plan");
+
 const activeTitle = document.querySelector("#active-project-title");
 const activeSummary = document.querySelector("#active-project-summary");
 const activeDifficulty = document.querySelector("#active-project-difficulty");
@@ -84,6 +93,7 @@ let previewUrl = null;
 let inventory = [];
 let projects = [];
 let activeProjectId = null;
+let selectedPlan = null;
 let completedSteps = new Set();
 let checkedSafety = new Set();
 
@@ -151,6 +161,8 @@ async function loadInventory() {
     const response = await fetch("/api/inventory", { cache: "no-store" });
     if (!response.ok) return;
     const data = await response.json();
+    // Keep keyboard focus on the student's choice between unchanged polls.
+    if (JSON.stringify(data.items) === JSON.stringify(inventory)) return;
     inventory = data.items || [];
     renderInventory();
     renderProjects();
@@ -306,8 +318,10 @@ function renderInventory() {
 // --- Project Catalog & Recommendation Engine --------------------------------
 
 function partMatch(requiredAliases, itemName) {
-  const text = (itemName || "").toLowerCase().replace(/[\-_/]/g, " ");
-  return requiredAliases.some((alias) => text.includes(alias.toLowerCase()));
+  // Whole words avoid matching LED in OLED or resistor in photoresistor.
+  const normalize = text => " " + text.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim() + " ";
+  const text = normalize(itemName);
+  return requiredAliases.some(alias => alias !== "diode" && text.includes(normalize(alias)));
 }
 
 function evaluateProject(project) {
@@ -352,7 +366,7 @@ function evaluateProject(project) {
 
   if (confirmedCount === total) {
     readiness = "ready";
-    badgeText = "Ready to build";
+    badgeText = "All part names matched";
   } else if (confirmedCount >= Math.ceil(total / 2)) {
     readiness = "almost";
     badgeText = `Missing ${total - confirmedCount} part${total - confirmedCount === 1 ? "" : "s"}`;
@@ -361,79 +375,137 @@ function evaluateProject(project) {
   return { readiness, badgeText, confirmedCount, total, partsStatus };
 }
 
+function applyPlan(data) {
+  projects = data.projects;
+  activeProjectId = data.active_project_id;
+  selectedPlan = null;
+  completedSteps.clear();
+  checkedSafety.clear();
+  document.querySelector("#reference-netlist").open = false;
+  document.querySelector("#catalog").open = false;
+  const catalog = document.querySelector("#catalog-list");
+  catalog.replaceChildren();
+  for (const project of projects) {
+    const item = document.createElement("li");
+    const button = addText(item, "button", "text-button", project.title);
+    button.type = "button";
+    button.addEventListener("click", () => reviewPlan(project));
+    catalog.append(item);
+  }
+  renderProjects();
+  renderActiveProject();
+}
+
 async function loadProjects() {
+  if (acceptPlan.disabled) return;
+  const previous = activeProjectId;
   try {
-    const response = await fetch("/api/projects", { cache: "no-store" });
-    if (!response.ok) return;
+    const response = await fetch("/api/plan", { cache: "no-store" });
+    if (!response.ok) throw new Error();
     const data = await response.json();
-    projects = data.projects || [];
-    if (!activeProjectId && projects.length > 0) {
-      activeProjectId = projects[0].id;
-    }
-    renderProjects();
-    renderActiveProject();
-  } catch (_err) {
-    // transient error
+    if (acceptPlan.disabled || previous !== activeProjectId) return;
+    planError.textContent = "";
+    if (!projects.length || activeProjectId !== data.active_project_id) applyPlan(data);
+  } catch {
+    planError.textContent = "Could not load experiments. Reload the page to try again.";
   }
 }
 
+function reviewPlan(project) {
+  selectedPlan = project;
+  planError.textContent = "";
+  renderProjects();
+  if (project) acceptPlan.focus();
+  else document.querySelector("#catalog summary").focus();
+}
+
+async function savePlan(projectId) {
+  acceptPlan.disabled = cancelPlan.disabled = leavePlan.disabled = true;
+  planError.textContent = "";
+  try {
+    const response = await fetch("/api/plan", {
+      method: "POST",
+      headers: { "X-CSRF-Token": csrfToken, "Content-Type": "application/json" },
+      body: JSON.stringify(projectId ? { project_id: projectId, accepted: true } : { project_id: null }),
+    });
+    if (!response.ok) throw new Error();
+    applyPlan(await response.json());
+    if (activeProjectId) activeTitle.focus();
+    else document.querySelector("#catalog summary").focus();
+  } catch {
+    planError.textContent = "Could not update your plan. Reload the page to check its status.";
+  } finally {
+    acceptPlan.disabled = cancelPlan.disabled = leavePlan.disabled = false;
+  }
+}
+
+acceptPlan.addEventListener("click", () => {
+  if (selectedPlan) savePlan(selectedPlan.id);
+});
+cancelPlan.addEventListener("click", () => reviewPlan(null));
+leavePlan.addEventListener("click", () => savePlan(null));
+
 function renderProjects() {
+  planOptions.hidden = Boolean(activeProjectId || selectedPlan) || !projects.length;
+  planReview.hidden = !selectedPlan;
+  leavePlan.hidden = !activeProjectId;
   projectsGrid.replaceChildren();
-  if (projects.length === 0) return;
+  projectsGrid.hidden = true;
+  if (activeProjectId) {
+    planStatus.textContent = "Your accepted plan is below. Leaving it clears your step and safety check marks.";
+    return;
+  }
+  if (selectedPlan) {
+    planStatus.textContent = "Review your selection before opening the guide.";
+    document.querySelector("#review-title").textContent = selectedPlan.title;
+    document.querySelector("#review-summary").textContent = selectedPlan.summary;
+    const parts = selectedPlan.required_parts.map(part => part.name + " × " + part.quantity);
+    document.querySelector("#review-parts").textContent = "You’ll need " + parts.join(", ") + ".";
+    return;
+  }
 
-  projects.forEach((proj) => {
+  planStatus.textContent = "Confirm your components to see matching suggestions, or browse the catalog.";
+  if (!inventory.some(item => item.confirmed && item.name.trim())) return;
+
+  for (const proj of projects) {
     const evaluation = evaluateProject(proj);
-    const card = document.createElement("article");
-    const isSelected = proj.id === activeProjectId;
-    card.className = `project-card${isSelected ? " is-selected" : ""}`;
-    card.setAttribute("role", "button");
-    card.setAttribute("tabindex", "0");
-    card.setAttribute("aria-pressed", isSelected ? "true" : "false");
+    // A shared supply or cable alone tells us little about the student's goal.
+    const relevant = evaluation.partsStatus.some(part =>
+      part.status === "confirmed" && part.id !== "usb" && projects.every(other =>
+        other === proj || !other.required_parts.some(req => req.id === part.id)));
+    if (!relevant) continue;
 
+    const card = document.createElement("article");
+    card.className = "project-card";
     const header = document.createElement("div");
     header.className = "project-card-header";
     addText(header, "span", "project-card-diff", proj.difficulty);
     addText(header, "span", `readiness-tag readiness-${evaluation.readiness}`, evaluation.badgeText);
     card.append(header);
-
     addText(card, "h3", "project-card-title", proj.title);
     addText(card, "p", "project-card-summary", proj.summary);
-
-    const stats = document.createElement("div");
-    stats.className = "project-card-stats";
-    addText(stats, "span", "stats-ratio", `Confirmed: ${evaluation.confirmedCount} / ${evaluation.total} parts`);
-
-    const selectBtn = document.createElement("button");
-    selectBtn.type = "button";
-    selectBtn.className = isSelected ? "project-select-btn is-active" : "project-select-btn";
-    selectBtn.textContent = isSelected ? "Active Guide ✓" : "Select Project →";
-    stats.append(selectBtn);
-    card.append(stats);
-
-    const activate = () => {
-      activeProjectId = proj.id;
-      completedSteps.clear();
-      checkedSafety.clear();
-      renderProjects();
-      renderActiveProject();
-      document.querySelector("#active-project-section").scrollIntoView({ behavior: "smooth" });
-    };
-
-    card.addEventListener("click", activate);
-    card.addEventListener("keydown", (e) => {
-      if (e.key === "Enter" || e.key === " ") {
-        e.preventDefault();
-        activate();
-      }
-    });
-
+    const button = addText(card, "button", "project-select-btn", "Review plan");
+    button.type = "button";
+    button.setAttribute("aria-label", `Review plan for ${proj.title}`);
+    card.addEventListener("click", () => reviewPlan(proj));
     projectsGrid.append(card);
-  });
+  }
+  projectsGrid.hidden = !projectsGrid.childElementCount;
+  planStatus.textContent = projectsGrid.hidden
+    ? "No specific match yet. Confirm more parts or browse the catalog."
+    : "These experiments match a confirmed part. Check the remaining equipment before you begin.";
 }
 
 function renderActiveProject() {
-  const current = projects.find((p) => p.id === activeProjectId) || projects[0];
-  if (!current) return;
+  const current = projects.find(p => p.id === activeProjectId);
+  activeSection.hidden = !current;
+  if (!current) {
+    activeTitle.textContent = activeSummary.textContent = activeDifficulty.textContent = "";
+    activeOptional.textContent = "";
+    for (const panel of [partsList, projectSteps, safetyChecklist, circuitCanvasContainer,
+                         circuitConnectionsTbody, troubleshootingList]) panel.replaceChildren();
+    return;
+  }
 
   activeTitle.textContent = current.title;
   activeSummary.textContent = current.summary;
@@ -541,17 +613,17 @@ function renderCircuitGuide(current, evaluation) {
       circuitTemplateBadge.className = "circuit-template-badge is-illustrative";
     }
     if (circuitStatusBadge) {
-      circuitStatusBadge.textContent = "No verified circuit definition";
+      circuitStatusBadge.textContent = "No reference circuit";
       circuitStatusBadge.className = "circuit-status-badge status-missing";
     }
     if (circuitPowerText) {
       circuitPowerText.textContent = "No supported hardware circuit definition exists for this template. Do not invent pin mappings. Always disconnect power before wiring.";
     }
     if (circuitCanvasContainer) {
-      circuitCanvasContainer.innerHTML = '<div class="diagram-empty-notice"><strong>Illustrative Template Only:</strong> No verified hardware circuit definition exists for this template. Do not invent pin mappings.</div>';
+      circuitCanvasContainer.innerHTML = '<div class="diagram-empty-notice"><strong>Illustrative Template Only:</strong> No hardware reference circuit exists for this template. Do not invent pin mappings.</div>';
     }
     if (circuitConnectionsTbody) {
-      circuitConnectionsTbody.innerHTML = '<tr><td colspan="6" class="circuit-empty-note">No verified wiring netlist for this template. Do not invent pin mappings.</td></tr>';
+      circuitConnectionsTbody.innerHTML = '<tr><td colspan="6" class="circuit-empty-note">No reference wiring netlist for this template. Do not invent pin mappings.</td></tr>';
     }
     if (troubleshootingList) {
       troubleshootingList.innerHTML = '<li class="trouble-item"><span class="trouble-badge-item">Safety</span> <span class="trouble-text">Disconnect all power before placing or moving parts on the breadboard.</span></li>';
@@ -559,21 +631,21 @@ function renderCircuitGuide(current, evaluation) {
     return;
   }
 
-  // Populate verified template headers
+  // Populate reference headers
   if (circuitGuideTitle) circuitGuideTitle.textContent = `2D Circuit Guide: ${guide.label || current.title}`;
   if (circuitGuideSubtitle) circuitGuideSubtitle.textContent = guide.breadboard_layout_summary || "Component-to-pin wiring netlist with confirmed-parts check";
 
   if (circuitTemplateBadge) {
-    circuitTemplateBadge.textContent = guide.template_type || "Verified Reference Circuit";
+    circuitTemplateBadge.textContent = "Reference circuit";
     circuitTemplateBadge.className = "circuit-template-badge is-verified";
   }
 
-  const isBuildable = evaluation.confirmedCount === evaluation.total && evaluation.total > 0;
+  const partsMatched = evaluation.confirmedCount === evaluation.total && evaluation.total > 0;
   const missingCount = evaluation.total - evaluation.confirmedCount;
 
   if (circuitStatusBadge) {
-    if (isBuildable) {
-      circuitStatusBadge.textContent = "✓ All Parts Confirmed · Ready to Wire (USB Unplugged)";
+    if (partsMatched) {
+      circuitStatusBadge.textContent = "Part names matched · Check ratings and wiring with power off";
       circuitStatusBadge.className = "circuit-status-badge status-ready";
     } else {
       circuitStatusBadge.textContent = `Incomplete (${missingCount} part${missingCount === 1 ? "" : "s"} unconfirmed) — DO NOT POWER`;
@@ -655,7 +727,7 @@ function renderCircuitGuide(current, evaluation) {
       const statusPill = document.createElement("span");
       if (partStatus === "confirmed") {
         statusPill.className = "part-status status-confirmed";
-        statusPill.textContent = "✓ Confirmed";
+        statusPill.textContent = "Parts matched";
       } else if (partStatus === "uncertain") {
         statusPill.className = "part-status status-uncertain";
         statusPill.textContent = "? Unconfirmed";
@@ -700,10 +772,10 @@ function renderCircuitGuide(current, evaluation) {
 // --- 2D Circuit Diagram SVG Generator (AR-Assemply inspired) ----------------
 
 function generateCircuitSvg(projectId, guide, evaluation) {
-  const isBuildable = evaluation.confirmedCount === evaluation.total;
-  const statusWatermark = isBuildable
+  const partsMatched = evaluation.confirmedCount === evaluation.total;
+  const statusWatermark = partsMatched
     ? `<rect x="420" y="8" width="245" height="26" rx="4" fill="#065f46" />
-       <text x="542" y="25" fill="#ecfdf5" font-size="11" font-weight="bold" text-anchor="middle">✓ CONFIRMED · UNPLUG USB TO WIRE</text>`
+       <text x="542" y="25" fill="#ecfdf5" font-size="11" font-weight="bold" text-anchor="middle">PARTS MATCHED · KEEP POWER OFF</text>`
     : `<rect x="420" y="8" width="245" height="26" rx="4" fill="#991b1b" />
        <text x="542" y="25" fill="#fef2f2" font-size="11" font-weight="bold" text-anchor="middle">⚠️ UNCONFIRMED · DO NOT POWER</text>`;
 
@@ -873,7 +945,7 @@ function generateCircuitSvg(projectId, guide, evaluation) {
     `;
   }
 
-  // Fallback for transistor-driver or generic
+  // Fallback for generic references
   return `
     <svg viewBox="0 0 680 160" class="circuit-svg" xmlns="http://www.w3.org/2000/svg">
       <rect width="680" height="160" fill="#0f172a" rx="8" />
@@ -942,6 +1014,10 @@ uploadZone.addEventListener("drop", (event) => setSelectedFile(event.dataTransfe
 // Initialize
 checkService();
 loadProjects().then(loadInventory);
+window.addEventListener("focus", loadProjects);
+window.addEventListener("pageshow", event => {
+  if (event.persisted) loadProjects();
+});
 
 // Background poll for shared inventory sync (e.g. from phone captures)
 setInterval(loadInventory, 4000);

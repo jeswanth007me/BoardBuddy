@@ -87,19 +87,16 @@
         <section class="command-panel command-panel-right" aria-label="Context-aware AI electronics lab assistant">
           <div class="panel-top-row">
             <div>
-              <p class="step-label">RIGHT PANEL · AI LAB ASSISTANT</p>
-              <h2 class="panel-heading">Context-Aware Workbench Copilot</h2>
+              <p class="step-label">YOUR LAB TEACHER</p>
+              <h2 class="panel-heading">BoardBuddy</h2>
             </div>
             <span class="model-tag" id="chat-model-tag">Ollama · {{ ollama_model }}</span>
           </div>
 
-          <!-- Active Build & Step Context Box -->
-          <div class="assistant-context-box">
+          <a class="camera-link" href="/#project-recommendations">Choose or change your experiment</a>
+          <div class="assistant-context-box" id="accepted-plan" hidden>
             <div class="context-top-line">
-              <label for="assistant-project-select" class="context-picker-label">Project Template:</label>
-              <select id="assistant-project-select" class="assistant-project-select">
-                <option value="">Loading project templates…</option>
-              </select>
+              <strong id="experiment-title"></strong>
               <span id="assistant-readiness-badge" class="readiness-tag readiness-missing">Checking parts…</span>
             </div>
 
@@ -119,14 +116,14 @@
             <div class="assistant-tab-panel" id="tab-panel-steps" role="tabpanel">
               <div class="step-viewer-box">
                 <div class="step-viewer-nav">
-                  <strong id="step-viewer-title">Step 1: Assembly</strong>
+                  <strong id="step-viewer-title"></strong>
                   <div class="step-btn-group">
                     <button type="button" class="step-nav-btn" id="prev-step-btn" title="Previous step">&larr; Prev</button>
-                    <span id="step-nav-counter">1 / 6</span>
+                    <span id="step-nav-counter"></span>
                     <button type="button" class="step-nav-btn" id="next-step-btn" title="Next step">Next &rarr;</button>
                   </div>
                 </div>
-                <p class="step-instruction-body" id="step-instruction-text">Loading step instructions…</p>
+                <p class="step-instruction-body" id="step-instruction-text"></p>
                 <div class="step-safety-callout">
                   <span class="safety-icon-callout">⚠️</span>
                   <span id="step-safety-text">Disconnect power before wiring or moving components.</span>
@@ -144,7 +141,9 @@
                 <div class="circuit-safety-alert-mini">
                   <span>⚡ <strong>Power-off Rule:</strong> Keep USB unplugged while wiring. Never apply unknown voltages. Image analysis does not verify physical wiring or electrical safety.</span>
                 </div>
-                <div class="monitor-circuit-table-wrap">
+                <details id="monitor-netlist">
+                  <summary>Reference netlist · inventory matches do not verify wiring</summary>
+                  <div class="monitor-circuit-table-wrap">
                   <table class="monitor-circuit-table" id="monitor-circuit-table">
                     <thead>
                       <tr>
@@ -159,7 +158,8 @@
                       <!-- Rendered by JS -->
                     </tbody>
                   </table>
-                </div>
+                  </div>
+                </details>
               </div>
             </div>
 
@@ -184,21 +184,21 @@
               <div class="chat-msg assistant">
                 <div class="chat-bubble">
                   <div class="bubble-header">
-                    <strong>BoardBuddy Lab Copilot</strong>
-                    <span class="bubble-time">Live</span>
+                    <strong>BoardBuddy</strong>
+
                   </div>
-                  <p>Hello! I am your AI lab assistant, powered by Ollama on the BoardBuddy server. I have full context on your bench inventory and currently selected project.</p>
-                  <p>Ask me about wiring connections, pinouts, resistor color codes, or safety checks for the current step.</p>
+                  <p>Hi, I’m BoardBuddy, your electronics teacher. What would you like to build or understand?</p>
+                  <p>Tell me about your parts, or choose an experiment when you’re ready.</p>
                   <p class="bubble-disclaimer"><em>Safety note: I cannot physically verify pinouts or continuity. Always check datasheets and test with a multimeter before powering on!</em></p>
                 </div>
               </div>
             </div>
 
             <!-- Quick Question Chips -->
-            <div class="quick-prompts-row" aria-label="Suggested questions">
+            <div id="experiment-prompts" hidden class="quick-prompts-row" aria-label="Suggested questions">
               <span class="quick-prompt-title">Quick ask:</span>
               <button type="button" class="prompt-chip" data-prompt="What should I do in this assembly step?">Explain current step</button>
-              <button type="button" class="prompt-chip" data-prompt="Show the exact component-to-pin wiring connections and wire colors for this circuit.">Wiring pinouts</button>
+              <button type="button" class="prompt-chip" data-prompt="Explain the reference connections and what I need to check on my actual parts.">Wiring pinouts</button>
               <button type="button" class="prompt-chip" data-prompt="What safety checks must I verify before powering this circuit?">Pre-power checks</button>
               <button type="button" class="prompt-chip" data-prompt="What common wiring mistakes or troubleshooting steps should I check if this circuit doesn't work?">Troubleshooting help</button>
             </div>
@@ -209,7 +209,7 @@
                 type="text"
                 id="chat-input"
                 class="chat-text-input"
-                placeholder="Ask about this step, pinouts, or wiring (e.g. 'Which pin is DATA on DHT22?')..."
+                placeholder="Tell me your idea or ask about a component…"
                 autocomplete="off"
                 maxlength="1000"
                 required

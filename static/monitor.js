@@ -18,7 +18,10 @@ const quickInvCount = document.querySelector("#quick-inv-count");
 const quickInvPills = document.querySelector("#quick-inv-pills");
 
 // Optional Right Panel Elements (Project Guidance & Copilot Chat)
-const projectSelect = document.querySelector("#assistant-project-select");
+const planPanel = document.querySelector("#accepted-plan");
+const planTitle = document.querySelector("#experiment-title");
+const planPrompts = document.querySelector("#experiment-prompts");
+const netlist = document.querySelector("#monitor-netlist");
 const readinessBadge = document.querySelector("#assistant-readiness-badge");
 const partsConfirmedText = document.querySelector("#context-parts-confirmed");
 const partsMissingText = document.querySelector("#context-parts-missing");
@@ -63,7 +66,7 @@ let currentRelayState = "waiting";
 let projects = [];
 let inventory = [];
 let activeProjectId = null;
-let currentStepIndex = 1; // 1-indexed
+let currentStepIndex = null;
 let chatInFlight = false;
 const CHAT_TIMEOUT_MS = 20000; // 20-second client-side timeout for chat
 
@@ -316,37 +319,42 @@ if (autoAnalyzeToggle && !imageWorkflow.cloud) {
 }
 // --- Shared Inventory & Projects Synchronization ---------------------------
 
-function partMatch(aliases, name) {
-  const text = (name || "").toLowerCase().replace(/[-_/]/g, " ");
-  return aliases.some((alias) => text.includes(alias.toLowerCase()));
+function partMatch(requiredAliases, itemName) {
+  // Whole words avoid matching LED in OLED or resistor in photoresistor.
+  const normalize = text => " " + text.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim() + " ";
+  const text = normalize(itemName);
+  return requiredAliases.some(alias => alias !== "diode" && text.includes(normalize(alias)));
 }
 
+let planRequest = 0;
+let planVersion = 0;
+
 async function loadProjects() {
-  if (!projectSelect && !stepText) return;
+  const request = ++planRequest;
+  let data;
   try {
-    const res = await fetch("/api/projects", { cache: "no-store" });
-    if (!res.ok) return;
-    const data = await res.json();
-    projects = data.projects || [];
-    if (projectSelect) {
-      projectSelect.replaceChildren();
-      projects.forEach((p) => {
-        const opt = document.createElement("option");
-        opt.value = p.id;
-        opt.textContent = `Template: ${p.title} (${p.difficulty})`;
-        projectSelect.append(opt);
-      });
-      if (!activeProjectId && projects.length > 0) {
-        activeProjectId = projects[0].id;
-      }
-      projectSelect.value = activeProjectId;
-    }
-    renderAssistantContext();
-  } catch (_err) {}
+    const res = await fetch("/api/plan", { cache: "no-store" });
+    if (res.ok) data = await res.json();
+  } catch {
+    // Leave inventory, camera and general questions usable without a plan.
+  }
+  if (request !== planRequest) return;
+  projects = data?.projects || [];
+  const accepted = projects.find(p => p.id === data.active_project_id && p.steps?.length);
+  const nextId = accepted?.id || null;
+  if (activeProjectId !== nextId) {
+    planVersion++;
+    if (chatFeed) chatFeed.querySelectorAll(".chat-msg:not(:first-child)").forEach(msg => msg.remove());
+    activeProjectId = nextId;
+    currentStepIndex = accepted ? 1 : null;
+    if (netlist) netlist.open = false;
+    tabBtnSteps?.click();
+  }
+  renderAssistantContext();
 }
 
 async function loadInventory() {
-  if (!quickInvPills && !projectSelect && !stepText) return;
+  if (!quickInvPills && !planPanel && !stepText) return;
   try {
     const res = await fetch("/api/inventory", { cache: "no-store" });
     if (!res.ok) return;
@@ -383,8 +391,10 @@ Evidence: ${item.evidence || "N/A"}`;
 }
 
 function renderAssistantContext() {
-  if (!projectSelect && !chatFeed && !stepText) return;
-  const project = projects.find((p) => p.id === activeProjectId) || projects[0];
+  const project = projects.find(p => p.id === activeProjectId);
+  if (planPanel) planPanel.hidden = !project;
+  if (planPrompts) planPrompts.hidden = !project;
+  if (planTitle) planTitle.textContent = project?.title || "";
   if (!project) return;
 
   const confirmedItems = inventory.filter((i) => i.confirmed && i.name.trim());
@@ -420,12 +430,12 @@ function renderAssistantContext() {
     }
   } else {
     if (partsConfirmedText) partsConfirmedText.textContent = `Confirmed: ${confirmedCount} / ${total}`;
-    if (partsMissingText) partsMissingText.textContent = missingParts.length ? `Missing: ${missingParts.join(", ")}` : "All parts confirmed!";
+    if (partsMissingText) partsMissingText.textContent = missingParts.length ? `Missing: ${missingParts.join(", ")}` : "All listed parts matched";
 
     if (readinessBadge) {
       if (confirmedCount === total && total > 0) {
         readinessBadge.className = "readiness-tag readiness-ready";
-        readinessBadge.textContent = "Ready to build";
+        readinessBadge.textContent = "Inventory matched";
       } else if (confirmedCount >= Math.ceil(total / 2)) {
         readinessBadge.className = "readiness-tag readiness-almost";
         readinessBadge.textContent = `Missing ${total - confirmedCount} part${total - confirmedCount === 1 ? "" : "s"}`;
@@ -465,7 +475,7 @@ function renderMonitorCircuit(project, partsStatus, confirmedCount, total) {
       monitorCircuitStatusTag.className = "circuit-status-tag tag-incomplete";
       monitorCircuitStatusTag.textContent = "Illustrative Template Only";
     }
-    monitorCircuitTbody.innerHTML = '<tr><td colspan="5" class="circuit-empty-note"><strong>Illustrative Template</strong> — No verified circuit definition exists for this template. Do not invent pin mappings.</td></tr>';
+    monitorCircuitTbody.innerHTML = '<tr><td colspan="5" class="circuit-empty-note"><strong>Illustrative Template</strong> — No reference circuit is available. Do not invent pin mappings.</td></tr>';
     if (monitorTroubleList) {
       monitorTroubleList.innerHTML = '<li class="trouble-item">Disconnect all power before placing or moving parts on the breadboard.</li>';
     }
@@ -480,7 +490,7 @@ function renderMonitorCircuit(project, partsStatus, confirmedCount, total) {
   if (monitorCircuitStatusTag) {
     if (isBuildable) {
       monitorCircuitStatusTag.className = "circuit-status-tag tag-ready";
-      monitorCircuitStatusTag.textContent = "✓ All Parts Confirmed (Unplugged)";
+      monitorCircuitStatusTag.textContent = "Inventory matched · disconnect power before wiring";
     } else {
       monitorCircuitStatusTag.className = "circuit-status-tag tag-incomplete";
       monitorCircuitStatusTag.textContent = `Incomplete (${missingCount} unconfirmed) — DO NOT POWER`;
@@ -551,7 +561,7 @@ function renderMonitorCircuit(project, partsStatus, confirmedCount, total) {
     const statusPill = document.createElement("span");
     if (connStatus === "confirmed") {
       statusPill.className = "status-pill is-confirmed";
-      statusPill.textContent = "✓ Confirmed";
+      statusPill.textContent = "Parts matched";
     } else if (connStatus === "uncertain") {
       statusPill.className = "status-pill is-uncertain";
       statusPill.textContent = "? Unconfirmed";
@@ -592,7 +602,7 @@ function appendChatMessage(sender, text, isError = false) {
   const header = document.createElement("div");
   header.className = "bubble-header";
   const name = document.createElement("strong");
-  name.textContent = sender === "user" ? "You" : "BoardBuddy Lab Copilot";
+  name.textContent = sender === "user" ? "You" : "BoardBuddy";
   const time = document.createElement("span");
   time.className = "bubble-time";
   time.textContent = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
@@ -618,6 +628,8 @@ async function sendChatMessage(message) {
   if (!text) return;
   if (chatInFlight) return; // Prevent overlapping chat submissions
 
+  const version = planVersion;
+  const step = currentStepIndex;
   chatInFlight = true;
   appendChatMessage("user", text);
   if (chatInput) chatInput.value = "";
@@ -635,7 +647,7 @@ async function sendChatMessage(message) {
 
   const thinkingMsg = document.createElement("div");
   thinkingMsg.className = "chat-msg assistant is-thinking";
-  thinkingMsg.innerHTML = '<div class="chat-bubble"><p><em>Ollama is analyzing your question and bench context…</em></p></div>';
+  thinkingMsg.innerHTML = '<div class="chat-bubble"><p><em>BoardBuddy is considering your question…</em></p></div>';
   if (chatFeed) {
     chatFeed.append(thinkingMsg);
     chatFeed.scrollTop = chatFeed.scrollHeight;
@@ -655,23 +667,27 @@ async function sendChatMessage(message) {
         current_step: currentStepIndex,
       }),
     });
-    window.clearTimeout(timeoutId);
-    thinkingMsg.remove();
     const data = await response.json();
+    if (version !== planVersion) return;
+    if (step !== currentStepIndex) {
+      appendChatMessage("assistant", "The step changed. Ask again about your current step.");
+      return;
+    }
     if (!response.ok) {
       appendChatMessage("assistant", `⚠️ ${data.error || "Could not get an answer from the local model."}`, true);
     } else {
       appendChatMessage("assistant", data.reply || "No reply generated.");
     }
   } catch (err) {
-    window.clearTimeout(timeoutId);
-    thinkingMsg.remove();
+    if (version !== planVersion) return;
     if (err.name === "AbortError") {
       appendChatMessage("assistant", "⚠️ Request timed out after 20s. Try asking a shorter question or retry.", true);
     } else {
       appendChatMessage("assistant", `⚠️ Connection error: ${err.message}. Check that Ollama is running.`, true);
     }
   } finally {
+    window.clearTimeout(timeoutId);
+    thinkingMsg.remove();
     chatInFlight = false;
     if (chatSendBtn) chatSendBtn.disabled = false;
     if (chatInput) chatInput.focus();
@@ -691,7 +707,7 @@ async function sendChatMessage(message) {
 // --- Initialize Assistant Panel (Guarded) -----------------------------------
 
 function initAssistantPanel() {
-  if (!projectSelect && !chatFeed && !quickInvPills) {
+  if (!planPanel && !chatFeed && !quickInvPills) {
     return; // Assistant panel elements not present; skip safely
   }
 
@@ -715,13 +731,11 @@ function initAssistantPanel() {
   if (tabBtnCircuit) tabBtnCircuit.addEventListener("click", () => switchTab("circuit"));
   if (tabBtnTrouble) tabBtnTrouble.addEventListener("click", () => switchTab("trouble"));
 
-  if (projectSelect) {
-    projectSelect.addEventListener("change", () => {
-      activeProjectId = projectSelect.value;
-      currentStepIndex = 1;
-      renderAssistantContext();
-    });
-  }
+  // The dashboard owns selection and explicit acceptance, including in a separate tab.
+  window.addEventListener("focus", loadProjects);
+  window.addEventListener("pageshow", event => {
+    if (event.persisted) loadProjects();
+  });
 
   if (prevStepBtn) {
     prevStepBtn.addEventListener("click", () => {
