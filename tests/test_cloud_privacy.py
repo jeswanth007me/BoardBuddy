@@ -161,3 +161,65 @@ class CloudPrivacyTests(unittest.TestCase):
             self.assertEqual(response.status_code, 200)
             self.assertEqual(self.client.get("/api/relay/frame", base_url=BASE).data, frame)
         self.assertEqual(self.analyze(token).status_code, 503)
+
+    def test_session_issue_limit_preserves_pending_grant_and_resets(self):
+        for _ in range(5):
+            token = self.issue()
+        response = self.client.post(ISSUE, base_url=BASE, headers=HEADERS, json=SELECTION)
+        self.assertEqual(response.status_code, 429)
+        self.assertEqual(response.headers["Retry-After"], "60")
+        self.assertEqual(self.analyze(token).status_code, 503)
+        self.now += 59
+        self.assertEqual(self.client.post(ISSUE, base_url=BASE, headers=HEADERS, json=SELECTION).status_code, 429)
+        self.now += 1
+        self.issue()
+
+    def test_process_issue_limit_across_sessions(self):
+        for i in range(30):
+            self.store.issue(str(i), "gemini", DIGEST)
+        response = self.client.post(ISSUE, base_url=BASE, headers=HEADERS, json=SELECTION)
+        self.assertEqual(response.status_code, 429)
+        self.now += 60
+        self.issue()
+
+    def test_cloud_health_never_contacts_provider(self):
+        with patch.dict(app.app.config, IMAGE_PROVIDER="gemini"):
+            result = self.client.get("/api/health", base_url=BASE).json
+            self.assertEqual(result["provider"], "gemini")
+            self.assertEqual(result["status"], "disabled")
+            self.assertEqual(result["chat_provider"], "ollama")
+            self.assertFalse(result["automatic_analysis_allowed"])
+            self.assertFalse(result["model_available"])
+
+    def test_cloud_mode_rejects_legacy_timer_and_accepts_manual_check(self):
+        with patch.dict(app.app.config, IMAGE_PROVIDER="gemini"):
+            token = self.issue()
+            for fields in ({}, {"provider": "ollama"}):
+                data = {"image": (io.BytesIO(IMAGE), "frame.jpg"), **fields}
+                response = self.client.post("/api/analyze", base_url=BASE, headers=HEADERS, data=data)
+                self.assertEqual(response.status_code, 403)
+            self.assertEqual(self.analyze(token).status_code, 503)
+            self.assertEqual(self.analyze(token).status_code, 403)
+
+    def test_cloud_controls_on_all_pages(self):
+        with patch.dict(app.app.config, IMAGE_PROVIDER="gemini"):
+            for path in ("/", "/camera", "/monitor"):
+                html = self.client.get(path, base_url=BASE).get_data(as_text=True)
+                self.assertIn('data-image-provider="gemini"', html)
+                self.assertIn('id="image-consent"', html)
+                self.assertIn("image-consent.js", html)
+                self.assertIn("Google Gemini", html)
+                self.assertIn("GitHub Codespaces", html)
+                self.assertNotIn("LOCAL ONLY", html)
+                if path == "/monitor":
+                    self.assertIn('id="auto-analyze-toggle" disabled', html)
+                if path == "/camera":
+                    self.assertIn('id="periodic-toggle" type="button" disabled', html)
+                    self.assertIn('id="relay-enabled" checked', html)
+
+    def test_local_mode_preserves_monitor_auto_scan(self):
+        with patch.dict(app.app.config, IMAGE_PROVIDER="ollama"):
+            html = self.client.get("/monitor", base_url=BASE).get_data(as_text=True)
+            self.assertIn('data-image-provider="ollama"', html)
+            self.assertIn('id="auto-analyze-toggle" checked', html)
+            self.assertNotIn('id="image-consent"', html)

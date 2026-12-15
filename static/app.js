@@ -122,15 +122,17 @@ async function checkService() {
   try {
     const response = await fetch("/api/health");
     const health = await response.json();
-    if (health.ollama !== "online") {
-      setServiceStatus("offline", "Ollama is not responding locally");
+    if (health.provider === "gemini") {
+      setServiceStatus("offline", "Google Gemini · inference disabled");
+    } else if (health.ollama !== "online") {
+      setServiceStatus("offline", "Ollama is not responding on the server");
     } else if (!health.model_available) {
       setServiceStatus("missing", `${health.model} is not installed`);
     } else {
-      setServiceStatus("online", `Local · ${health.model} ready`);
+      setServiceStatus("online", `Ollama · ${health.model} ready`);
     }
   } catch (_error) {
-    setServiceStatus("offline", "Could not check local Ollama");
+    setServiceStatus("offline", "Could not check image provider");
   }
 }
 
@@ -886,18 +888,13 @@ function generateCircuitSvg(projectId, guide, evaluation) {
 async function analyzePhoto() {
   if (!selectedFile) return;
   analyzeButton.disabled = true;
-  analyzeButton.textContent = "Analyzing with Ollama…";
+  analyzeButton.textContent = imageWorkflow.cloud ? "Reviewing photo…" : "Analyzing with Ollama…";
   setMessage("");
 
-  const fileToSend = await scaleImageFile(selectedFile, 800, 0.75);
-  const formData = new FormData();
-  formData.append("image", fileToSend);
   try {
-    const response = await fetch("/api/analyze", {
-      method: "POST",
-      headers: { "X-CSRF-Token": csrfToken },
-      body: formData,
-    });
+    const fileToSend = await scaleImageFile(selectedFile, 800, 0.75);
+    const response = await imageWorkflow.submit(fileToSend);
+    if (!response) return setMessage("Review cancelled.");
     const result = await response.json();
     if (!response.ok) throw new Error(result.error || "Could not analyze this photo.");
     const components = result.components || [];
@@ -914,10 +911,10 @@ async function analyzePhoto() {
     await loadInventory();
     setMessage(`Added ${components.length} component${components.length === 1 ? "" : "s"} to your inventory review.`);
   } catch (error) {
-    setMessage(error.message || "Could not reach local Ollama. Check that it is running.");
+    setMessage(error.message || "Could not submit this image.");
   } finally {
     analyzeButton.disabled = !selectedFile;
-    analyzeButton.innerHTML = "<span aria-hidden=\"true\">🔍</span> Identify visible parts";
+    analyzeButton.innerHTML = imageWorkflow.cloud ? "Review selected photo" : "<span aria-hidden=\"true\">🔍</span> Identify visible parts";
   }
 }
 

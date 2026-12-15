@@ -7,9 +7,10 @@
   <meta name="csrf-token" content="{{ csrf_token() }}">
   <title>BoardBuddy | Electronics lab assistant</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='styles.css') }}">
+  <script src="{{ url_for('static', filename='image-consent.js') }}" defer></script>
   <script src="{{ url_for('static', filename='app.js') }}" defer></script>
 </head>
-<body>
+<body data-image-provider="{{ 'gemini' if cloud_images else 'ollama' }}">
   <div class="app-shell">
     <header class="topbar">
       <a class="brand" href="/" aria-label="BoardBuddy home">
@@ -26,7 +27,7 @@
       </form>
       <div class="service-status" id="service-status" role="status" aria-live="polite">
         <span class="status-light" aria-hidden="true"></span>
-        <span id="service-status-text">Checking local model…</span>
+        <span id="service-status-text">Checking image provider…</span>
       </div>
     </header>
 
@@ -53,7 +54,7 @@
               <p class="step-label">01 / PHOTO</p>
               <h2>Show me your parts</h2>
             </div>
-            <span class="local-tag">LOCAL ONLY</span>
+            <span class="local-tag">{{ 'GEMINI PREVIEW' if cloud_images else 'OLLAMA' }}</span>
           </div>
           <label class="upload-zone" id="upload-zone" for="image-input">
             <input id="image-input" type="file" accept="image/jpeg,image/png,image/webp" capture="environment">
@@ -69,10 +70,10 @@
             </div>
           </div>
           <button class="primary-button" id="analyze-button" type="button" disabled>
-            <span aria-hidden="true">🔍</span> Identify visible parts
+            <span aria-hidden="true">🔍</span> {{ 'Review selected photo' if cloud_images else 'Identify visible parts' }}
           </button>
           <p class="inline-message" id="upload-message" role="status" aria-live="polite"></p>
-          <p class="privacy-note">Your photo is sent only to local Ollama. It is not uploaded to any external service.</p>
+          {% include "image_privacy.html" %}
         </div>
 
         <div class="workbench-panel suggestions-panel" aria-labelledby="suggestions-title">
@@ -243,5 +244,6 @@
       </footer>
     </main>
   </div>
+  {% include "image_consent.html" %}
 </body>
 </html>

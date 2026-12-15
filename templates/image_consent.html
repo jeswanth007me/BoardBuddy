@@ -1,0 +1,13 @@
+{% if cloud_images %}
+<dialog id="image-consent" aria-labelledby="consent-title">
+  <h2 id="consent-title">Review one image for Google Gemini</h2>
+  <img alt="Frozen selection for this consent request">
+  <p>Check for faces, personal details and sensitive information. Photos may contain location metadata.</p>
+  <p>Confirming authorizes one use of this image for Google Gemini within 60 seconds.
+    BoardBuddy will receive the image to check permission. Gemini inference is disabled, so nothing goes to Google.</p>
+  <form method="dialog">
+    <button class="small-button" value="cancel" autofocus>Cancel</button>
+    <button class="primary-button" value="approve" disabled>Authorize this image and test consent</button>
+  </form>
+</dialog>
+{% endif %}

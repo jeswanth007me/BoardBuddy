@@ -2,6 +2,7 @@
 
 import hashlib
 import hmac
+import math
 import secrets
 import threading
 import time
@@ -16,17 +17,31 @@ class _Grant:
     expires_at: float
 
 
+class ConsentLimit(Exception):
+    def __init__(self, retry_after):
+        self.retry_after = retry_after
+
+
 class ImageConsents:
     def __init__(self, ttl=60, clock=time.monotonic):
         self.ttl = ttl
         self._clock = clock
         self._lock = threading.Lock()
         self._grants = {}
+        self._issued = []
 
     def issue(self, sid, provider, image_digest):
         token = secrets.token_urlsafe(32)
         with self._lock:
             now = self._clock()
+            # Sliding window independent of grant use. Bound session rotation too.
+            self._issued = [(key, t) for key, t in self._issued if t + 60 > now]
+            personal = [t for key, t in self._issued if key == sid]
+            if len(personal) >= 5:
+                raise ConsentLimit(math.ceil(personal[0] + 60 - now))
+            if len(self._issued) >= 30:
+                raise ConsentLimit(math.ceil(self._issued[0][1] + 60 - now))
+            self._issued.append((sid, now))
             self._grants = {
                 key: grant for key, grant in self._grants.items() if grant.expires_at > now
             }

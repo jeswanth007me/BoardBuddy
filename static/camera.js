@@ -93,9 +93,9 @@ function updateControls() {
   startButton.disabled = cameraReady || !window.isSecureContext || !navigator.mediaDevices?.getUserMedia;
   stopButton.disabled = !cameraReady;
   captureButton.disabled = !cameraReady || analysisInFlight;
-  intervalSelect.disabled = !cameraReady || periodicActive;
-  periodicButton.disabled = !cameraReady && !periodicActive;
-  periodicButton.textContent = periodicActive ? "Stop periodic analysis" : "Start periodic analysis";
+  intervalSelect.disabled = imageWorkflow.cloud || !cameraReady || periodicActive;
+  periodicButton.disabled = imageWorkflow.cloud || (!cameraReady && !periodicActive);
+  periodicButton.textContent = imageWorkflow.cloud ? "Manual only" : periodicActive ? "Stop periodic analysis" : "Start periodic analysis";
   uploadButton.disabled = !fallbackFile || analysisInFlight;
 }
 
@@ -108,7 +108,7 @@ function explainCameraAvailability() {
     setCameraMessage("This browser does not expose camera access here. Choose a photo below instead.", "error");
   } else {
     secureWarning.hidden = true;
-    setCameraMessage("Camera permission is available on this trusted origin. The preview stays in this page until you analyze a frame.");
+    setCameraMessage("Camera permission is available on this trusted origin. When live relay is on, frames go to the BoardBuddy server as soon as the camera starts.");
   }
   updateControls();
 }
@@ -185,7 +185,7 @@ async function relayTick() {
     } else {
       relaySent += 1;
       relayFailures = 0;
-      setRelayStatus(`Sending to laptop · ${relaySent} frame${relaySent === 1 ? "" : "s"} sent`);
+      setRelayStatus(`Relaying through BoardBuddy · ${relaySent} frame${relaySent === 1 ? "" : "s"} sent`);
     }
   } catch (error) {
     if (!relayRunning || sessionId !== relaySessionId) return;
@@ -349,25 +349,24 @@ function renderComponents(components) {
 
 async function analyzeFile(file, sourceLabel) {
   if (analysisInFlight) {
-    setCameraMessage("An Ollama request is already running. This frame was skipped to avoid overlapping requests.", "error");
+    setCameraMessage("An image review is already running. This frame was skipped to avoid overlapping requests.", "error");
     return false;
   }
   analysisInFlight = true;
   updateControls();
-  analysisMessage.textContent = `Sending ${sourceLabel} to local Ollama…`;
-  setCameraMessage("Analyzing with the local gemma3:4b model. Larger requests can take a while.");
-  const fileToSend = await scaleImageFile(file, 800, 0.75);
-  const formData = new FormData();
-  formData.append("image", fileToSend, fileToSend.name || "boardbuddy-upload");
+  analysisMessage.textContent = imageWorkflow.cloud ? "Review the frozen image." : `Sending ${sourceLabel} to Ollama…`;
+  setCameraMessage("Preparing image…");
   try {
-    const response = await fetch("/api/analyze", {
-      method: "POST",
-      headers: { "X-CSRF-Token": csrfToken },
-      body: formData,
-    });
+    const fileToSend = await scaleImageFile(file, 800, 0.75);
+    const response = await imageWorkflow.submit(fileToSend);
+    if (!response) {
+      analysisMessage.textContent = "Review cancelled.";
+      setCameraMessage("No permission requested.");
+      return false;
+    }
     const result = await response.json();
-    if (!response.ok) throw new Error(result.error || "The local model could not analyze this image.");
-    document.querySelector("#model-tag").textContent = result.model || "gemma3:4b";
+    if (!response.ok) throw new Error(result.error || "Could not analyze this image.");
+    document.querySelector("#model-tag").textContent = result.model;
     renderComponents(result.components || []);
     if (result.components && result.components.length > 0) {
       fetch("/api/inventory", {
@@ -380,7 +379,7 @@ async function analyzeFile(file, sourceLabel) {
     return true;
   } catch (error) {
     analysisMessage.textContent = "No model response for this image.";
-    setCameraMessage(error.message || "Could not reach local Ollama. Check that it is running and try again.", "error");
+    setCameraMessage(error.message || "Could not submit this image.", "error");
     return false;
   } finally {
     analysisInFlight = false;
@@ -400,7 +399,7 @@ async function analyzeCurrentFrame() {
 }
 
 async function runPeriodicTick() {
-  if (!periodicActive) return;
+  if (imageWorkflow.cloud || !periodicActive) return;
   await analyzeCurrentFrame();
   if (periodicActive) {
     periodicTimer = window.setTimeout(runPeriodicTick, Number(intervalSelect.value) * 1000);
@@ -408,6 +407,7 @@ async function runPeriodicTick() {
 }
 
 function togglePeriodicAnalysis() {
+  if (imageWorkflow.cloud) return;
   if (periodicActive) {
     stopPeriodicAnalysis();
     setCameraMessage("Periodic analysis stopped. Any current Ollama request will finish.");
@@ -436,7 +436,7 @@ function selectFallbackFile(file) {
   } else {
     fallbackFile = file;
     fallbackName.textContent = file.name;
-    setCameraMessage("Photo selected. It will be sent only to this laptop’s local Ollama service.");
+    setCameraMessage("Photo selected.");
   }
   updateControls();
 }

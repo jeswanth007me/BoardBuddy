@@ -17,7 +17,8 @@ from werkzeug.datastructures import CallbackDict
 from flask.sessions import SessionInterface, SessionMixin
 
 from ai import AIProvider, ProviderError
-from ai.consent import ImageConsents
+from ai.consent import ConsentLimit, ImageConsents
+from ai.gemini import DEFAULT_MODEL as GEMINI_DEFAULT_MODEL
 from ai.ollama import OllamaProvider
 
 
@@ -37,6 +38,7 @@ IMAGE_SIGNATURES = {
 app = Flask(__name__, template_folder=os.path.join(APP_DIR, "templates"))
 app.config["MAX_CONTENT_LENGTH"] = MAX_IMAGE_BYTES + 256 * 1024
 app.config.update(
+    IMAGE_PROVIDER=os.environ.get("BOARDBUDDY_AI_PROVIDER", "ollama").strip().lower(),
     SECRET_KEY=os.environ.get("BOARDBUDDY_SECRET_KEY"),
     BOARDBUDDY_PASSWORD=os.environ.get("BOARDBUDDY_PASSWORD"),
     SESSION_COOKIE_HTTPONLY=True,
@@ -44,6 +46,10 @@ app.config.update(
     SESSION_COOKIE_SAMESITE="Lax",
     PERMANENT_SESSION_LIFETIME=timedelta(hours=8),
 )
+
+
+if app.config["IMAGE_PROVIDER"] not in ("ollama", "gemini"):
+    raise RuntimeError("BOARDBUDDY_AI_PROVIDER must be ollama or gemini.")
 
 
 class BoardBuddySession(CallbackDict, SessionMixin):
@@ -207,7 +213,11 @@ def record_login_failure(client_ip, now=None):
 
 @app.context_processor
 def inject_csrf_token():
-    return {"csrf_token": csrf_token}
+    return {
+        "csrf_token": csrf_token,
+        "cloud_images": app.config["IMAGE_PROVIDER"] == "gemini",
+        "ollama_model": MODEL,
+    }
 
 
 @app.before_request
@@ -394,16 +404,30 @@ def server_settings(environ=None):
 @app.get("/api/health")
 @login_required
 def health():
+    if app.config["IMAGE_PROVIDER"] == "gemini":
+        return jsonify({
+            "provider": "gemini",
+            "model": os.environ.get("BOARDBUDDY_GEMINI_MODEL", GEMINI_DEFAULT_MODEL),
+            "status": "disabled",
+            "model_available": False,
+            "automatic_analysis_allowed": False,
+            "chat_provider": "ollama",
+        })
     try:
         response = requests.get(f"{OLLAMA_URL}/api/tags", timeout=(2, 4))
         response.raise_for_status()
         model_names = [item.get("name", "") for item in response.json().get("models", [])]
         available = any(name == MODEL or name.startswith(f"{MODEL}:") for name in model_names)
-        return jsonify({"ollama": "online", "model": MODEL, "model_available": available})
+        state = "online"
     except (ConnectionError, Timeout):
-        return jsonify({"ollama": "offline", "model": MODEL, "model_available": False})
+        state, available = "offline", False
     except (requests.RequestException, ValueError, AttributeError):
-        return jsonify({"ollama": "error", "model": MODEL, "model_available": False})
+        state, available = "error", False
+    return jsonify({
+        "provider": "ollama", "chat_provider": "ollama", "model": MODEL,
+        "automatic_analysis_allowed": True, "ollama": state,
+        "status": state, "model_available": available,
+    })
 
 
 @app.post("/api/cloud/image-consent")
@@ -419,7 +443,12 @@ def issue_image_consent():
     digest = data["image_sha256"]
     if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
         return jsonify({"error": "Invalid image SHA-256 digest."}), 400
-    token = IMAGE_CONSENTS.issue(session.sid, data["provider"], digest)
+    try:
+        token = IMAGE_CONSENTS.issue(session.sid, data["provider"], digest)
+    except ConsentLimit as exc:
+        return jsonify({"error": f"Too many consent requests. Wait {exc.retry_after} seconds."}), 429, {
+            "Retry-After": str(exc.retry_after)
+        }
     return jsonify({"consent_token": token, "expires_in": IMAGE_CONSENTS.ttl})
 
 
@@ -431,6 +460,8 @@ def analyze():
     provider = form.get("provider", "ollama")
     if provider not in ("ollama", "gemini"):
         return jsonify({"error": "Unsupported image provider."}), 403
+    if app.config["IMAGE_PROVIDER"] == "gemini" and provider != "gemini":
+        return jsonify({"error": "Manual cloud image consent is required. Reload the page."}), 403
     allowed = {"provider", "csrf_token"}
     if provider == "gemini":
         allowed.update({"mode", "consent_token"})
@@ -460,7 +491,7 @@ def analyze():
         if not token or not IMAGE_CONSENTS.consume(session.sid, provider, image_bytes, token):
             return jsonify({"error": "Missing, invalid or expired image consent."}), 403
         # Phase 1B.1 ends here. Never fall through to another provider.
-        return jsonify({"error": "Cloud image inference is disabled."}), 503
+        return jsonify({"error": "Permission checked. Gemini inference is disabled. No image was sent to Google."}), 503
 
     prompt = (
         "Inspect this electronics-lab photo. Identify only components that are visibly "

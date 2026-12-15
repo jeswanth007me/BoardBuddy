@@ -48,11 +48,12 @@ const chatInput = document.querySelector("#chat-input");
 const chatSendBtn = document.querySelector("#chat-send-btn");
 
 let shownSeq = 0;
+let displayedFrame = null;
 let objectUrl = null;
 let pollFailures = 0;
 
 const AUTO_ANALYZE_INTERVAL_MS = 6000; // Configurable cooldown between analyses
-let autoAnalyzeEnabled = true;
+let autoAnalyzeEnabled = !imageWorkflow.cloud;
 let autoAnalyzeInFlight = false;
 let lastAnalyzedSeq = 0;
 let lastAnalysisTime = 0;
@@ -86,6 +87,7 @@ function clearImage() {
   if (objectUrl) URL.revokeObjectURL(objectUrl);
   objectUrl = null;
   shownSeq = 0;
+  displayedFrame = null;
   showImage(false);
 }
 
@@ -100,6 +102,7 @@ async function loadLatestFrame() {
   if (image) image.src = nextUrl;
   objectUrl = nextUrl;
   shownSeq = seq;
+  displayedFrame = blob;
   showImage(true);
   if (previousUrl) URL.revokeObjectURL(previousUrl);
 }
@@ -133,7 +136,7 @@ function renderRelayStatus(status) {
       maybeTriggerAutoAnalyze();
     }
   } else {
-    if (autoScanBadge && !autoAnalyzeInFlight) {
+    if (!imageWorkflow.cloud && autoScanBadge && !autoAnalyzeInFlight) {
       autoScanBadge.textContent = `Auto-scan paused (${status.state})`;
       autoScanBadge.className = "auto-scan-badge is-paused";
     }
@@ -176,6 +179,7 @@ if (image && placeholder && badge) {
 // --- Left Panel: Controlled Automatic & Manual Frame Analysis -------------
 
 async function performAnalysis(triggerSource = "manual") {
+  if (imageWorkflow.cloud && triggerSource !== "manual") return;
   if (autoAnalyzeInFlight || chatInFlight) return;
   if (!shownSeq) {
     if (actionStatus) actionStatus.textContent = "Wait for a live camera frame before scanning.";
@@ -187,26 +191,21 @@ async function performAnalysis(triggerSource = "manual") {
   lastAnalysisTime = Date.now();
 
   if (autoScanBadge) {
-    autoScanBadge.textContent = "Analyzing…";
+    autoScanBadge.textContent = imageWorkflow.cloud ? "Reviewing…" : "Analyzing…";
     autoScanBadge.className = "auto-scan-badge is-analyzing";
   }
   if (actionStatus) {
-    actionStatus.textContent = `Analyzing frame #${targetSeq} with local Gemma 3 4B…`;
+    actionStatus.textContent = imageWorkflow.cloud ? `Reviewing frame #${targetSeq}…` : `Analyzing frame #${targetSeq} with Ollama…`;
   }
   if (analyzeBtn) analyzeBtn.disabled = true;
 
   try {
-    const frameRes = await fetch("/api/relay/frame", { cache: "no-store" });
-    if (!frameRes.ok) throw new Error("Could not retrieve current frame.");
-    const blob = await frameRes.blob();
-    const formData = new FormData();
-    formData.append("image", blob, `monitor-frame-${targetSeq}.jpg`);
-
-    const analyzeRes = await fetch("/api/analyze", {
-      method: "POST",
-      headers: { "X-CSRF-Token": csrfToken },
-      body: formData,
-    });
+    const analyzeRes = await imageWorkflow.submit(displayedFrame);
+    if (!analyzeRes) {
+      if (actionStatus) actionStatus.textContent = "Review cancelled.";
+      if (autoScanBadge) autoScanBadge.textContent = "Manual review only";
+      return;
+    }
     const analyzeData = await analyzeRes.json();
     if (!analyzeRes.ok) throw new Error(analyzeData.error || "Analysis failed.");
 
@@ -264,7 +263,7 @@ async function performAnalysis(triggerSource = "manual") {
 }
 
 function maybeTriggerAutoAnalyze() {
-  if (!autoAnalyzeEnabled) return;
+  if (imageWorkflow.cloud || !autoAnalyzeEnabled) return;
   if (autoAnalyzeInFlight || chatInFlight) return;
   if (currentRelayState !== "live") return;
   if (!shownSeq || shownSeq === lastAnalyzedSeq) return;
@@ -294,7 +293,7 @@ if (analyzeBtn) {
   });
 }
 
-if (autoAnalyzeToggle) {
+if (autoAnalyzeToggle && !imageWorkflow.cloud) {
   autoAnalyzeToggle.addEventListener("change", () => {
     autoAnalyzeEnabled = autoAnalyzeToggle.checked;
     if (autoAnalyzeEnabled) {
@@ -629,14 +628,14 @@ async function sendChatMessage(message) {
     window.clearTimeout(autoAnalyzeTimer);
     autoAnalyzeTimer = null;
   }
-  if (autoScanBadge && !autoAnalyzeInFlight) {
+  if (!imageWorkflow.cloud && autoScanBadge && !autoAnalyzeInFlight) {
     autoScanBadge.textContent = "Paused for chat";
     autoScanBadge.className = "auto-scan-badge is-paused";
   }
 
   const thinkingMsg = document.createElement("div");
   thinkingMsg.className = "chat-msg assistant is-thinking";
-  thinkingMsg.innerHTML = '<div class="chat-bubble"><p><em>Gemma is analyzing your question and bench context…</em></p></div>';
+  thinkingMsg.innerHTML = '<div class="chat-bubble"><p><em>Ollama is analyzing your question and bench context…</em></p></div>';
   if (chatFeed) {
     chatFeed.append(thinkingMsg);
     chatFeed.scrollTop = chatFeed.scrollHeight;
@@ -668,7 +667,7 @@ async function sendChatMessage(message) {
     window.clearTimeout(timeoutId);
     thinkingMsg.remove();
     if (err.name === "AbortError") {
-      appendChatMessage("assistant", "⚠️ Request timed out after 20s. Local CPU is busy; please try asking a shorter question or retry.", true);
+      appendChatMessage("assistant", "⚠️ Request timed out after 20s. Try asking a shorter question or retry.", true);
     } else {
       appendChatMessage("assistant", `⚠️ Connection error: ${err.message}. Check that Ollama is running.`, true);
     }

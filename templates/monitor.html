@@ -8,9 +8,10 @@
   <title>BoardBuddy | Lab Command Centre</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='styles.css') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='camera.css') }}">
+  <script src="{{ url_for('static', filename='image-consent.js') }}" defer></script>
   <script src="{{ url_for('static', filename='monitor.js') }}" defer></script>
 </head>
-<body class="command-body">
+<body data-image-provider="{{ 'gemini' if cloud_images else 'ollama' }}" class="command-body">
   <div class="app-shell command-shell">
     <header class="topbar">
       <a class="brand" href="/" aria-label="BoardBuddy home">
@@ -54,16 +55,17 @@
           </div>
 
           <div class="monitor-capture-bar">
+            {% include "image_privacy.html" %}
             <div class="auto-scan-controls">
               <label class="auto-scan-label" for="auto-analyze-toggle">
-                <input type="checkbox" id="auto-analyze-toggle" checked>
+                <input type="checkbox" id="auto-analyze-toggle" {{ 'disabled' if cloud_images else 'checked' }}>
                 <span>Automatic AI Component Scanning</span>
               </label>
-              <span class="auto-scan-badge" id="auto-scan-badge">Auto-scan ready</span>
+              <span class="auto-scan-badge" id="auto-scan-badge">{{ 'Manual review only' if cloud_images else 'Auto-scan ready' }}</span>
             </div>
             <div class="manual-scan-row">
-              <button class="secondary-button" id="monitor-analyze-btn" type="button" disabled title="Trigger an immediate scan of the current frame">
-                📷 Scan now
+              <button class="secondary-button" id="monitor-analyze-btn" type="button" disabled title="Select the displayed frame">
+                📷 {{ 'Review frame' if cloud_images else 'Scan now' }}
               </button>
               <span class="monitor-action-status" id="monitor-action-status" role="status" aria-live="polite">Waiting for live camera…</span>
             </div>
@@ -88,7 +90,7 @@
               <p class="step-label">RIGHT PANEL · AI LAB ASSISTANT</p>
               <h2 class="panel-heading">Context-Aware Workbench Copilot</h2>
             </div>
-            <span class="model-tag" id="chat-model-tag">gemma3:4b</span>
+            <span class="model-tag" id="chat-model-tag">Ollama · {{ ollama_model }}</span>
           </div>
 
           <!-- Active Build & Step Context Box -->
@@ -185,7 +187,7 @@
                     <strong>BoardBuddy Lab Copilot</strong>
                     <span class="bubble-time">Live</span>
                   </div>
-                  <p>Hello! I am your AI lab assistant, powered by local Gemma 3 4B. I have full context on your bench inventory and currently selected project.</p>
+                  <p>Hello! I am your AI lab assistant, powered by Ollama on the BoardBuddy server. I have full context on your bench inventory and currently selected project.</p>
                   <p>Ask me about wiring connections, pinouts, resistor color codes, or safety checks for the current step.</p>
                   <p class="bubble-disclaimer"><em>Safety note: I cannot physically verify pinouts or continuity. Always check datasheets and test with a multimeter before powering on!</em></p>
                 </div>
@@ -227,5 +229,6 @@
       <p><strong>BoardBuddy does not electrically verify physical circuits.</strong> Always review wiring and pinouts against official datasheets before applying power. Never use mains voltage.</p>
     </footer>
   </div>
+  {% include "image_consent.html" %}
 </body>
 </html>

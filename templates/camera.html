@@ -8,9 +8,10 @@
   <title>BoardBuddy | Phone camera</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='styles.css') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='camera.css') }}">
+  <script src="{{ url_for('static', filename='image-consent.js') }}" defer></script>
   <script src="{{ url_for('static', filename='camera.js') }}" defer></script>
 </head>
-<body>
+<body data-image-provider="{{ 'gemini' if cloud_images else 'ollama' }}">
   <div class="app-shell">
     <header class="topbar">
       <a class="brand" href="/" aria-label="BoardBuddy home">
@@ -26,9 +27,9 @@
 
     <main class="camera-main">
       <section class="camera-intro" aria-labelledby="camera-title">
-        <p class="eyebrow">PHONE CAMERA · LOCAL ANALYSIS</p>
+        <p class="eyebrow">PHONE CAMERA · {{ 'GEMINI PREVIEW' if cloud_images else 'OLLAMA' }}</p>
         <h1 id="camera-title">Point at your parts.</h1>
-        <p>Capture one clear frame to ask Gemma 3 4B what it can see. The image is analyzed by Ollama on your laptop.</p>
+        {% include "image_privacy.html" %}
       </section>
 
       <aside class="secure-warning" id="secure-warning" role="alert" hidden>
@@ -49,7 +50,7 @@
         <div class="camera-actions">
           <button class="primary-button" id="start-camera" type="button">Start rear camera</button>
           <button class="secondary-button" id="stop-camera" type="button" disabled>Stop camera</button>
-          <button class="capture-button" id="capture-analyze" type="button" disabled>Capture frame &amp; analyze</button>
+          <button class="capture-button" id="capture-analyze" type="button" disabled>{{ 'Review one frame' if cloud_images else 'Capture frame & analyze' }}</button>
         </div>
         <p class="camera-message" id="camera-message" role="status" aria-live="polite"></p>
 
@@ -62,7 +63,7 @@
         <div class="periodic-row">
           <div>
             <strong>Repeat analysis</strong>
-            <p>Runs again after each reply plus the selected pause. Requests never overlap.</p>
+            <p>{{ 'Unavailable in Gemini preview mode.' if cloud_images else 'Runs again after each reply plus the selected pause. Requests never overlap.' }}</p>
           </div>
           <label for="interval-seconds">Pause
             <select id="interval-seconds" disabled>
@@ -86,17 +87,17 @@
           <label class="file-picker" for="fallback-image">Choose or take photo</label>
           <input id="fallback-image" type="file" accept="image/jpeg,image/png,image/webp" capture="environment">
           <span id="fallback-name" aria-live="polite">No photo selected</span>
-          <button class="primary-button" id="upload-analyze" type="button" disabled>Analyze selected photo</button>
+          <button class="primary-button" id="upload-analyze" type="button" disabled>{{ 'Review selected photo' if cloud_images else 'Analyze selected photo' }}</button>
         </div>
       </section>
 
       <section class="camera-results" aria-labelledby="results-title" aria-live="polite">
         <div class="results-heading">
           <div>
-            <p class="step-label">LOCAL MODEL RESPONSE</p>
+            <p class="step-label">IMAGE REVIEW</p>
             <h2 id="results-title">What the model sees</h2>
           </div>
-          <span class="model-tag" id="model-tag">gemma3:4b</span>
+          <span class="model-tag" id="model-tag">{{ 'Google Gemini · disabled' if cloud_images else ollama_model }}</span>
         </div>
         <div id="analysis-message" class="analysis-message">No frame analyzed yet.</div>
         <div id="camera-results-list" class="camera-results-list"></div>
@@ -107,5 +108,6 @@
       </footer>
     </main>
   </div>
+  {% include "image_consent.html" %}
 </body>
 </html>
