@@ -1,4 +1,3 @@
-import base64
 import hmac
 import json
 import os
@@ -17,10 +16,16 @@ from itsdangerous import BadSignature, URLSafeSerializer
 from werkzeug.datastructures import CallbackDict
 from flask.sessions import SessionInterface, SessionMixin
 
+from ai import AIProvider, ProviderError
+from ai.ollama import OllamaProvider
+
 
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 OLLAMA_URL = "http://localhost:11434"
 MODEL = os.environ.get("BOARDBUDDY_MODEL", "gemma3:4b")
+OLLAMA_INFERENCE_LOCK = threading.Lock()
+# Keep both routes local until cloud consent and automatic scan controls exist.
+LOCAL_AI: AIProvider = OllamaProvider(MODEL, OLLAMA_URL, OLLAMA_INFERENCE_LOCK)
 MAX_IMAGE_BYTES = 8 * 1024 * 1024
 IMAGE_SIGNATURES = {
     "jpeg": (b"\xff\xd8\xff", "image/jpeg"),
@@ -432,54 +437,13 @@ def analyze():
         "Use an empty components array if no component can be identified. Do not include "
         "confidence percentages or claim electrical verification."
     )
-    body = {
-        "model": MODEL,
-        "stream": False,
-        "format": "json",
-        "messages": [{
-            "role": "user",
-            "content": prompt,
-            "images": [base64.b64encode(image_bytes).decode("ascii")],
-        }],
-        "options": {
-            "num_predict": 250,
-            "temperature": 0.1,
-        },
-    }
-
-    acquired = OLLAMA_INFERENCE_LOCK.acquire(blocking=False)
-    if not acquired:
-        return jsonify({"error": "Local AI is currently busy with a chat question. Frame analysis skipped."}), 503
-
     try:
-        response = requests.post(f"{OLLAMA_URL}/api/chat", json=body, timeout=(3, 35))
-        response.raise_for_status()
-    except ConnectionError:
-        return jsonify({"error": "Ollama is not reachable on localhost:11434. Start Ollama and try again."}), 503
-    except Timeout:
-        return jsonify({"error": "Ollama took too long to respond. Try again with a smaller or clearer photo."}), 504
-    except requests.HTTPError:
-        detail = ""
-        try:
-            detail = response.json().get("error", "")
-        except (ValueError, AttributeError):
-            pass
-        if response.status_code == 404:
-            message = f"Model {MODEL} was not found by Ollama. Run: ollama pull {MODEL}"
-        else:
-            message = f"Ollama returned HTTP {response.status_code}."
-        return jsonify({"error": message, "detail": detail[:300]}), 502
-    except requests.RequestException:
-        return jsonify({"error": "Could not complete the local Ollama request."}), 502
-    finally:
-        OLLAMA_INFERENCE_LOCK.release()
-
-    try:
-        content = response.json()["message"]["content"]
+        content = LOCAL_AI.analyze_image(image_bytes, mime_type, prompt)
         components = parse_components(content)
-    except (ValueError, KeyError, TypeError) as exc:
-        message = str(exc) or "Ollama returned an unreadable response. Try again."
-        return jsonify({"error": message}), 502
+    except ProviderError as exc:
+        return jsonify({"error": str(exc)}), exc.status
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 502
 
     return jsonify({"components": components, "model": MODEL})
 
@@ -894,7 +858,6 @@ PROJECTS_CATALOG = [
 
 
 # Mutex to ensure single-threaded local Ollama inference on CPU
-OLLAMA_INFERENCE_LOCK = threading.Lock()
 
 def is_same_component(existing_name, incoming_name):
     """Determine whether two component names refer to the same physical component."""
@@ -1128,35 +1091,10 @@ def lab_assistant_chat():
         "6. Tone & Style: Be concise, direct, helpful, and technically accurate. Format using short bullet points where appropriate."
     )
 
-    body = {
-        "model": MODEL,
-        "stream": False,
-        "messages": [
-            {"role": "system", "content": system_prompt},
-            {"role": "user", "content": user_message},
-        ],
-        "options": {
-            "num_predict": 180,
-            "temperature": 0.2,
-        },
-    }
-
-    acquired = OLLAMA_INFERENCE_LOCK.acquire(blocking=False)
-    if not acquired:
-        return jsonify({"error": "Local AI is currently busy analyzing a camera frame. Please retry in a few seconds."}), 503
-
     try:
-        response = requests.post(f"{OLLAMA_URL}/api/chat", json=body, timeout=(3, 25))
-        response.raise_for_status()
-        reply_content = response.json()["message"]["content"]
-    except ConnectionError:
-        return jsonify({"error": "Ollama is not running locally on port 11434. Start Ollama and try again."}), 503
-    except Timeout:
-        return jsonify({"error": "Ollama took too long to answer (>25s). Try asking a shorter question."}), 504
-    except (requests.RequestException, KeyError, ValueError) as exc:
-        return jsonify({"error": f"Could not get response from local model: {str(exc)}"}), 502
-    finally:
-        OLLAMA_INFERENCE_LOCK.release()
+        reply_content = LOCAL_AI.chat(system_prompt, user_message)
+    except ProviderError as exc:
+        return jsonify({"error": str(exc)}), exc.status
 
     return jsonify({
         "reply": reply_content,
