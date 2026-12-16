@@ -210,3 +210,16 @@ class PlanTests(unittest.TestCase):
             interface.save_session(app.app, stale, response)
             self.assertEqual(response.status_code, 409)
         self.assertEqual(self.plan()["active_project_id"], "led-blinker")
+
+    def test_studio_requires_login_and_starts_with_collapsed_tools(self):
+        self.assertEqual(app.app.test_client().get("/monitor", base_url=BASE).status_code, 302)
+        studio = self.client.get("/monitor", base_url=BASE).get_data(as_text=True)
+        self.assertIn("BoardBuddy Studio", studio)
+        self.assertIn('id="studio-tools" hidden', studio)
+        self.assertIn('id="monitor-badge" role="status"', studio)
+        self.assertNotIn('id="monitor-detail" role="status"', studio)
+        for panel in ("studio-components", "studio-progress", "tab-panel-circuit",
+                      "monitor-netlist", "tab-panel-trouble", "studio-resources"):
+            self.assertIn(f'<details id="{panel}">', studio)
+        for link in ("/camera", "/dashboard", "/welcome"):
+            self.assertIn(f'href="{link}"', studio)

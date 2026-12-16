@@ -22,7 +22,7 @@
             <svg width="48" height="48" viewBox="0 0 32 32" aria-hidden="true"><path d="{{ icon }}"/></svg>
             <strong>{{ label }}</strong>
             <span>{{ hint }}</span>
-            <b>{% if intention.get('mode') == mode %}Current choice{% else %}{{ 'Open dashboard' if mode == 'discover' else 'Get started' }}{% endif %} <span aria-hidden="true">→</span></b>
+            <b>{% if intention.get('mode') == mode %}Current choice{% else %}{{ 'Open Studio' if mode == 'discover' else 'Get started' }}{% endif %} <span aria-hidden="true">→</span></b>
           </button>
         {% endfor %}
       </div>
@@ -57,7 +57,7 @@
     </div>
     <p role="alert" id="welcome-error"></p>
     <p>Changing modes keeps your confirmed parts.{% if session.get('accepted_project_id') %} Your accepted experiment stays active.{% endif %}</p>
-    <a href="/dashboard">Go to dashboard</a>
+    <a href="/monitor">Open Studio</a> · <a href="/dashboard">Manage components</a>
     <details>
       <summary>Camera and image privacy</summary>
       {% include "image_privacy.html" %}

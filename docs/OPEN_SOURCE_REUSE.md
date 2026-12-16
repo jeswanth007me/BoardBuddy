@@ -16,3 +16,13 @@ OpenAI Codex and specialist subagents assisted with implementation, UX review, r
 - Relay (Apache 2.0, revision `8fa8af479a352459b7d4ca3ec88ff155aded060b`, linked above) informed the progression from a student goal to lesson selection, review and explicit acceptance. Dashboard and monitor show the goal separately from the accepted experiment. The teacher retains its existing stage restrictions. Student drafts stay out of model prompts.
 - Agency Agents (MIT, revision `dca2ec4dfad654e7e0b355786aa79566ecdeb7d1`, linked above) informed the Rapid Prototyper, UX Architect and Code Reviewer briefs. OpenAI Codex and these subagents assisted with design, original Flask, Jinja, CSS and JavaScript implementation, review and regression tests.
 - No upstream files, interface assets, prompts, dependencies or private Ohmlet material were copied or adapted. No upstream modifications or new third-party notices apply.
+
+## Phase 2C
+
+Reviewed Relay at [8fa8af47](https://github.com/faith-ogun/Relay/tree/8fa8af479a352459b7d4ca3ec88ff155aded060b) (Apache 2.0) for these architectural patterns.
+
+- `frontend/components/ohmlet/views/LiveTutorView.tsx` informed the camera-first workspace and contextual guidance.
+- `frontend/components/ohmlet/views/LessonRunner.tsx` informed explicit student-driven progression. Studio displays the step being viewed without marking it complete.
+- `frontend/hooks/useLiveBridge.ts` informed the separation of connection state and conversation. Studio keeps the existing authenticated Flask relay and independent text chat.
+
+No external code, prompts, assets, voice transport or dependencies were incorporated or modified. The shared SVG renderer comes from BoardBuddy’s own dashboard. OpenAI Codex and the UX Architect, Rapid Prototyper and Code Reviewer subagents assisted with layout, implementation, accessibility review and tests.

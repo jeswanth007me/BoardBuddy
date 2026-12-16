@@ -21,7 +21,7 @@
         body: JSON.stringify(data),
       });
       if (response.ok && !response.redirected) {
-        window.location.replace("/");
+        window.location.replace("/monitor");
         return;
       }
       error.textContent = response.status === 401
@@ -46,6 +46,10 @@
         if (!form.hidden) form.querySelector("[required]").focus();
       }
     });
+  }
+
+  if (location.hash === "#cookbook" || location.hash === "#idea") {
+    choices.querySelector(`[data-mode="${location.hash.slice(1)}"]`).click();
   }
 
   editor.querySelector("#welcome-back").addEventListener("click", () => {

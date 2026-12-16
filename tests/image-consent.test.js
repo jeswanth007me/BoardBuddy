@@ -151,3 +151,20 @@ test("monitor polls live frames but only manual review submits the displayed blo
   assert.equal(submitted[0], frames[0]);
   assert.equal(vm.runInContext("shownSeq", context), 2);
 });
+
+test("Studio disables frame review when an earlier live feed goes stale", async () => {
+  const button = { addEventListener() {} };
+  let submitted = false;
+  const context = vm.createContext({
+    document: { querySelector: id => id === "#monitor-analyze-btn" ? button : null },
+    console: { error() {} },
+    imageWorkflow: { cloud: true, submit() { submitted = true; } },
+  });
+  vm.runInContext(readFileSync(require.resolve("../static/monitor.js"), "utf8"), context);
+  vm.runInContext('shownSeq = 1; renderRelayStatus({ state: "live", age_seconds: 0 })', context);
+  assert.equal(button.disabled, false);
+  vm.runInContext('renderRelayStatus({ state: "stale", age_seconds: 8 })', context);
+  assert.equal(button.disabled, true);
+  await context.performAnalysis("manual");
+  assert.equal(submitted, false);
+});

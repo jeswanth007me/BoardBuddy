@@ -1,4 +1,7 @@
 <div class="student-goal">
   <span id="goal-label">{{ intention_summary().label }}</span>
   <a href="/welcome">Change goal</a>
+  {% if request.endpoint == 'monitor' %}
+  <a id="goal-action" hidden></a>
+  {% endif %}
 </div>

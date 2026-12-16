@@ -32,13 +32,9 @@ const stepSafetyText = document.querySelector("#step-safety-text");
 const prevStepBtn = document.querySelector("#prev-step-btn");
 const nextStepBtn = document.querySelector("#next-step-btn");
 
-// Assistant Build Guide Tabs
-const tabBtnSteps = document.querySelector("#tab-btn-steps");
-const tabBtnCircuit = document.querySelector("#tab-btn-circuit");
-const tabBtnTrouble = document.querySelector("#tab-btn-trouble");
-const tabPanelSteps = document.querySelector("#tab-panel-steps");
-const tabPanelCircuit = document.querySelector("#tab-panel-circuit");
-const tabPanelTrouble = document.querySelector("#tab-panel-trouble");
+const studioTools = document.querySelector("#studio-tools");
+const diagram = document.querySelector("#studio-diagram");
+const goalAction = document.querySelector("#goal-action");
 
 const monitorCircuitTitle = document.querySelector("#monitor-circuit-title");
 const monitorCircuitStatusTag = document.querySelector("#monitor-circuit-status-tag");
@@ -75,7 +71,7 @@ const CHAT_TIMEOUT_MS = 20000; // 20-second client-side timeout for chat
 function setBadge(state, text) {
   if (badge) {
     badge.dataset.state = state;
-    badge.textContent = text;
+    if (badge.textContent !== text) badge.textContent = text;
   }
 }
 
@@ -96,7 +92,7 @@ function clearImage() {
 
 async function loadLatestFrame() {
   const response = await fetch("/api/relay/frame", { cache: "no-store" });
-  if (response.status === 404) return;
+  if (response.status === 404) { clearImage(); throw new Error("Frame unavailable"); }
   if (!response.ok) throw new Error(`frame-http-${response.status}`);
   const seq = Number(response.headers.get("X-Relay-Seq")) || 0;
   const blob = await response.blob();
@@ -112,12 +108,14 @@ async function loadLatestFrame() {
 
 function renderRelayStatus(status) {
   currentRelayState = status.state;
+  if (analyzeBtn) analyzeBtn.disabled = !shownSeq || status.state !== "live" || autoAnalyzeInFlight;
   const age = status.age_seconds;
   if (status.state === "stopped") {
     clearImage();
     setBadge("stopped", "CAMERA STOPPED");
     if (detail) detail.textContent = "The phone stopped its camera. The last frame was discarded.";
   } else if (status.state === "waiting") {
+    if (shownSeq) clearImage();
     setBadge("waiting", "WAITING");
     if (detail) detail.textContent = "No frame has arrived yet. Start the camera on the phone.";
   } else if (age > DISCONNECTED_AFTER_SECONDS) {
@@ -151,6 +149,8 @@ async function pollRelay() {
   try {
     const response = await fetch("/api/relay/status", { cache: "no-store" });
     if (response.status === 401) {
+      currentRelayState = "disconnected";
+      clearImage();
       setBadge("disconnected", "SIGNED OUT");
       if (detail) detail.textContent = "Your session ended. Reload this page and sign in again.";
       return;
@@ -163,6 +163,8 @@ async function pollRelay() {
     }
     renderRelayStatus(status);
   } catch (_error) {
+    currentRelayState = "disconnected";
+    if (analyzeBtn) analyzeBtn.disabled = true;
     pollFailures += 1;
     delay = Math.min(5000, POLL_MS * 2 ** Math.min(pollFailures, 4));
     setBadge("disconnected", "NO CONTACT");
@@ -184,7 +186,7 @@ if (image && placeholder && badge) {
 async function performAnalysis(triggerSource = "manual") {
   if (imageWorkflow.cloud && triggerSource !== "manual") return;
   if (autoAnalyzeInFlight || chatInFlight) return;
-  if (!shownSeq) {
+  if (!shownSeq || currentRelayState !== "live") {
     if (actionStatus) actionStatus.textContent = "Wait for a live camera frame before scanning.";
     return;
   }
@@ -256,7 +258,7 @@ async function performAnalysis(triggerSource = "manual") {
     }
   } finally {
     autoAnalyzeInFlight = false;
-    if (analyzeBtn) analyzeBtn.disabled = !shownSeq;
+    if (analyzeBtn) analyzeBtn.disabled = !shownSeq || currentRelayState !== "live";
     // Schedule next automatic scan check after cooldown
     if (autoAnalyzeEnabled && currentRelayState === "live") {
       if (autoAnalyzeTimer) window.clearTimeout(autoAnalyzeTimer);
@@ -339,17 +341,33 @@ async function loadProjects() {
     // Leave inventory, camera and general questions usable without a plan.
   }
   if (request !== planRequest) return;
-  if (data?.intention) document.querySelector("#goal-label").textContent = data.intention.label;
+  if (data?.intention) {
+    document.querySelector("#goal-label").textContent = data.intention.label;
+    if (goalAction) {
+      const { mode } = data.intention;
+      goalAction.hidden = !mode;
+      if (mode === "cookbook") {
+        goalAction.href = "/welcome#cookbook";
+        goalAction.textContent = "View saved instructions";
+      } else if (mode === "idea") {
+        goalAction.href = "/dashboard#project-recommendations";
+        goalAction.textContent = "Review experiments";
+      } else {
+        goalAction.href = "/dashboard#components";
+        goalAction.textContent = "Upload or confirm parts";
+      }
+    }
+  }
   projects = data?.projects || [];
   const accepted = projects.find(p => p.id === data.active_project_id && p.steps?.length);
   const nextId = accepted?.id || null;
   if (activeProjectId !== nextId) {
     planVersion++;
-    if (chatFeed) chatFeed.querySelectorAll(".chat-msg:not(:first-child)").forEach(msg => msg.remove());
+    if (chatFeed) chatFeed.querySelectorAll(".chat-msg").forEach(msg => msg.remove());
     activeProjectId = nextId;
     currentStepIndex = accepted ? 1 : null;
     if (netlist) netlist.open = false;
-    tabBtnSteps?.click();
+    studioTools?.querySelectorAll("details").forEach(panel => panel.open = false);
   }
   renderAssistantContext();
 }
@@ -358,12 +376,17 @@ async function loadInventory() {
   if (!quickInvPills && !planPanel && !stepText) return;
   try {
     const res = await fetch("/api/inventory", { cache: "no-store" });
-    if (!res.ok) return;
+    if (!res.ok) throw new Error("Inventory unavailable");
     const data = await res.json();
     inventory = data.items || [];
     renderQuickInventory();
     renderAssistantContext();
-  } catch (_err) {}
+  } catch {
+    inventory = [];
+    if (quickInvCount) quickInvCount.textContent = "(unavailable)";
+    if (quickInvPills) quickInvPills.textContent = "Could not refresh components. Retrying…";
+    renderAssistantContext();
+  }
 }
 
 function renderQuickInventory() {
@@ -393,10 +416,17 @@ Evidence: ${item.evidence || "N/A"}`;
 
 function renderAssistantContext() {
   const project = projects.find(p => p.id === activeProjectId);
+  if (studioTools) studioTools.hidden = !project;
   if (planPanel) planPanel.hidden = !project;
   if (planPrompts) planPrompts.hidden = !project;
   if (planTitle) planTitle.textContent = project?.title || "";
-  if (!project) return;
+  if (!project) {
+    if (diagram) delete diagram.dataset.rendered;
+    for (const node of [stepTitle, stepText, stepSafetyText, stepCounter, diagram, monitorCircuitTbody, monitorTroubleList]) {
+      if (node) node.textContent = "";
+    }
+    return;
+  }
 
   const confirmedItems = inventory.filter((i) => i.confirmed && i.name.trim());
   const allItems = inventory.filter((i) => i.name.trim());
@@ -453,7 +483,7 @@ function renderAssistantContext() {
 
   if (stepTitle) stepTitle.textContent = `Step ${currentStepIndex} of ${steps.length}`;
   if (stepCounter) stepCounter.textContent = `${currentStepIndex} / ${steps.length}`;
-  if (stepText) stepText.textContent = steps[currentStepIndex - 1] || "Project completed or overview.";
+  if (stepText) stepText.textContent = steps[currentStepIndex - 1] || "No instruction available.";
 
   const safetyRules = project.safety_checks || [];
   const safetyNote = safetyRules[(currentStepIndex - 1) % safetyRules.length] || "Disconnect all power before wiring.";
@@ -470,6 +500,13 @@ function renderMonitorCircuit(project, partsStatus, confirmedCount, total) {
   if (!monitorCircuitTbody) return;
 
   const guide = project.circuit_guide;
+  if (diagram) {
+    const key = [project.id, confirmedCount, total].join("-");
+    if (diagram.dataset.rendered !== key) {
+      diagram.innerHTML = guide ? generateCircuitSvg(project.id, { confirmedCount, total }) : "";
+      diagram.dataset.rendered = key;
+    }
+  }
   if (!guide) {
     if (monitorCircuitTitle) monitorCircuitTitle.textContent = "Illustrative Template";
     if (monitorCircuitStatusTag) {
@@ -713,25 +750,6 @@ function initAssistantPanel() {
   }
 
   // Build Guide Tab Switcher
-  function switchTab(activeTab) {
-    const tabs = [
-      { btn: tabBtnSteps, panel: tabPanelSteps, id: "steps" },
-      { btn: tabBtnCircuit, panel: tabPanelCircuit, id: "circuit" },
-      { btn: tabBtnTrouble, panel: tabPanelTrouble, id: "trouble" }
-    ];
-    tabs.forEach((t) => {
-      if (!t.btn || !t.panel) return;
-      const isActive = t.id === activeTab;
-      t.btn.classList.toggle("is-active", isActive);
-      t.btn.setAttribute("aria-selected", isActive ? "true" : "false");
-      t.panel.hidden = !isActive;
-    });
-  }
-
-  if (tabBtnSteps) tabBtnSteps.addEventListener("click", () => switchTab("steps"));
-  if (tabBtnCircuit) tabBtnCircuit.addEventListener("click", () => switchTab("circuit"));
-  if (tabBtnTrouble) tabBtnTrouble.addEventListener("click", () => switchTab("trouble"));
-
   // The dashboard owns selection and explicit acceptance, including in a separate tab.
   window.addEventListener("focus", loadProjects);
   window.addEventListener("pageshow", event => {

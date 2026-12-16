@@ -12,6 +12,7 @@
   <link rel="stylesheet" href="{{ url_for('static', filename='welcome.css') }}">
   <script src="{{ url_for('static', filename='welcome.js') }}" defer></script>
   {% else %}
+  <script src="{{ url_for('static', filename='circuit.js') }}" defer></script>
   <script src="{{ url_for('static', filename='app.js') }}" defer></script>
   {% endif %}
 </head>
@@ -25,7 +26,7 @@
       </a>
       <div class="nav-links">
         <a class="camera-link" href="/camera">Open phone camera</a>
-        <a class="camera-link" href="/monitor">Open laptop monitor</a>
+        <a class="camera-link" href="/monitor">Open Studio</a>
       </div>
       <form class="logout-form" action="{{ url_for('logout') }}" method="post">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
@@ -54,7 +55,7 @@
         </aside>
       </section>
 
-      <section class="workbench" aria-label="Photo identification workspace">
+      <section id="components" class="workbench" aria-label="Photo identification workspace">
         <div class="workbench-panel upload-panel">
           <div class="section-heading">
             <div>
@@ -138,7 +139,7 @@
             <p class="step-label">04 / ACTIVE BUILD GUIDE</p>
             <h2 id="active-project-title" tabindex="-1"></h2>
             <p class="project-summary" id="active-project-summary"></p>
-            <a class="camera-link" href="/monitor">Open this plan with BoardBuddy</a>
+            <a class="camera-link" href="/monitor">Open this plan in Studio</a>
           </div>
           <span class="difficulty-tag" id="active-project-difficulty"></span>
         </div>

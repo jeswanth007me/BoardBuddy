@@ -1,0 +1,49 @@
+.studio { font-size: 14px; line-height: 1.5; }
+.studio .topbar, .studio .panel-top-row, .studio .step-viewer-nav,
+.studio .auto-scan-controls, .studio .manual-scan-row { flex-wrap: wrap; gap: 8px; }
+.studio .topbar { height: auto; min-height: 68px; padding: 10px 0; }
+.studio h1 { font: inherit; }
+.studio .brand { margin-right: auto; }
+.studio .camera-link, .studio .logout-button { margin: 0; font-size: 14px; }
+.studio .logout-form { margin: 0; }
+.studio .logout-button { color: var(--ink); }
+.studio :focus-visible { outline: 3px solid #5587d1; outline-offset: 3px; }
+.studio main a { color: #155b49; font-weight: bold; }
+.studio .student-goal { align-items: center; }
+.studio .command-grid { grid-template-columns: minmax(0, 55fr) minmax(0, 45fr); gap: 18px; }
+.studio .command-panel { padding: clamp(14px, 1.6vw, 24px); border-radius: 14px; overflow-wrap: anywhere; }
+.studio .command-panel > a { margin: 12px 0; align-self: start; }
+.studio .panel-heading { font-size: 24px; font-weight: normal; }
+.studio .monitor-view { min-height: 300px; background: #192824; }
+.studio .camera-placeholder { max-width: 390px; gap: 10px; }
+.studio .camera-placeholder svg { color: #a5e4c9; }
+.studio .camera-placeholder a { color: #ace8d2; }
+.studio .camera-message, .studio .monitor-action-status, .studio .privacy-note,
+.studio .empty-hint, .studio .bubble-disclaimer { color: #495a52; font-size: 13px; }
+.studio .monitor-capture-bar { margin-bottom: 12px; }
+.studio .secondary-button { min-height: 42px; padding: 8px 14px; font-size: 14px; }
+.studio .secondary-button:not(:disabled) { background: var(--green); color: white; }
+.studio details { border-top: 1px solid var(--line); }
+.studio details[open] { padding-bottom: 12px; }
+.studio summary { padding: 12px 0; font-weight: bold; cursor: pointer; }
+.studio summary:hover, .studio details[open] > summary { color: var(--green); }
+.studio .quick-inv-pills { margin-bottom: 10px; }
+.studio .teacher-tag { color: var(--green); font-weight: bold; }
+.studio .chat-feed { height: clamp(230px, 38vh, 430px); background: #f4f8f5; }
+.studio .chat-bubble, .studio .teacher-greeting, .studio .step-instruction-body { font-size: 15px; }
+.studio .chat-input-bar { margin-top: 10px; }
+.studio .chat-text-input { min-width: 0; font-size: 16px; }
+.studio .chat-send-btn { width: auto; margin: 0; font-size: 14px; }
+.studio .step-nav-btn, .studio .prompt-chip { min-height: 36px; font-size: 13px; }
+#studio-diagram { overflow-x: auto; }
+.circuit-svg { width: 100%; min-width: 620px; display: block; }
+@media (max-width: 860px) {
+  .studio .command-grid { grid-template-columns: minmax(0, 1fr); }
+  .studio .command-shell { padding: 0 12px 24px; }
+  .studio .nav-links { order: 1; width: 100%; }
+  .studio .monitor-view { aspect-ratio: auto; min-height: 0; max-height: none; }
+  .studio .monitor-view img { height: auto; }
+  .studio .camera-placeholder { padding: 16px; }
+  .studio .camera-placeholder svg { display: none; }
+  .studio .chat-msg { max-width: 100%; }
+}

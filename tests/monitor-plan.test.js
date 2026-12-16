@@ -7,6 +7,9 @@ const source = readFileSync(require.resolve("../static/monitor.js"), "utf8");
 function monitor() {
   const messages = [];
   const controls = {
+    "#studio-tools": { querySelectorAll: () => [controls["#studio-progress"]] },
+    "#studio-progress": {}, "#goal-label": {}, "#goal-action": {},
+    "#next-step-btn": { addEventListener(event, fn) { this[event] = fn; } },
     "#accepted-plan": {}, "#experiment-prompts": {}, "#monitor-netlist": {},
     "#step-instruction-text": {}, "#experiment-title": {},
     "#chat-feed": {
@@ -16,6 +19,7 @@ function monitor() {
   };
   const project = { id: "light", title: "Light", required_parts: [], steps: ["Inspect", "Review"] };
   let active = null;
+  let intention;
   let finishChat;
   const context = vm.createContext({
     document: {
@@ -32,7 +36,7 @@ function monitor() {
     window: { addEventListener() {}, setTimeout() {}, clearTimeout() {} },
     console: { error() {} }, setInterval() {}, AbortController, imageWorkflow: { cloud: true },
     async fetch(url) {
-      if (url === "/api/plan") return Response.json({ projects: [project], active_project_id: active });
+      if (url === "/api/plan") return Response.json({ projects: [project], active_project_id: active, intention });
       if (url === "/api/inventory") return Response.json({ items: [] });
       if (url === "/api/chat") return new Promise(resolve => { finishChat = resolve; });
       throw Error(url);
@@ -41,6 +45,7 @@ function monitor() {
   vm.runInContext(source, context);
   return {
     controls, messages, context,
+    async goal(mode, label) { intention = { mode, label }; await context.loadProjects(); },
     async change(id) { active = id; await context.loadProjects(); },
     reply() { finishChat(Response.json({ reply: "Old plan advice" })); },
   };
@@ -77,4 +82,39 @@ test("inventory name matches do not confuse different components", () => {
   assert.equal(context.partMatch(["led"], "OLED display"), false);
   assert.equal(context.partMatch(["resistor"], "photoresistor"), false);
   assert.equal(context.partMatch(["led"], "Red LED"), true);
+});
+
+test("Studio links each goal to the appropriate task without starting a plan", async () => {
+  const { controls, goal } = monitor();
+  for (const [mode, href] of [["idea", "/dashboard#project-recommendations"],
+    ["discover", "/dashboard#components"], ["cookbook", "/welcome#cookbook"]]) {
+    await goal(mode, "<img src=x>");
+    assert.equal(controls["#goal-label"].textContent, "<img src=x>");
+    assert.equal(controls["#goal-action"].href, href);
+    assert.equal(controls["#studio-tools"].hidden, true);
+    assert.equal(controls["#step-instruction-text"].textContent, "");
+  }
+});
+
+test("accepted steps advance manually and disclosures reset on exit", async () => {
+  const { controls, change } = monitor();
+  await change("light");
+  assert.equal(controls["#studio-tools"].hidden, false);
+  controls["#studio-progress"].open = true;
+  controls["#next-step-btn"].click();
+  assert.equal(controls["#step-instruction-text"].textContent, "Review");
+  await change(null);
+  assert.equal(controls["#studio-progress"].open, false);
+  assert.equal(controls["#studio-tools"].hidden, true);
+  assert.equal(controls["#step-instruction-text"].textContent, "");
+});
+
+test("shared diagrams only render reviewed templates and never claim wiring verification", () => {
+  const context = vm.createContext({});
+  vm.runInContext(readFileSync(require.resolve("../static/circuit.js"), "utf8"), context);
+  for (const id of ["led-blinker", "esp32-temp", "ldr-sensor"]) {
+    assert.match(context.generateCircuitSvg(id, { confirmedCount: 0, total: 2 }), /DO NOT POWER/);
+    assert.match(context.generateCircuitSvg(id, { confirmedCount: 2, total: 2 }), /KEEP POWER OFF/);
+  }
+  assert.equal(context.generateCircuitSvg("<script>", {}), "");
 });
