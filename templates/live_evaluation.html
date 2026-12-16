@@ -1,0 +1,19 @@
+<fieldset id="live-test">
+  <legend>Gemini Live · Restricted engineering evaluation</legend>
+  <p>Real cloud audio for up to two minutes. Google may use free-tier data to improve its products.
+    Keep personal or sensitive information and other people’s voices out of the test. Camera sharing is off. Each attempt reserves the test slot for two minutes, even after Stop.</p>
+  <label>Model
+    <select id="eval-model" autocomplete="off">
+      <option value="primary" data-model="{{ live_models.primary }}">{{ live_models.primary }}</option>
+      <option value="fallback" data-model="{{ live_models.fallback }}">{{ live_models.fallback }} (manual fallback)</option>
+    </select>
+  </label>
+  <label><input type="checkbox" id="eval-eligible" autocomplete="off">
+    I am 18 or older and authorized for this private professional test. Regional and audience eligibility have been verified.</label>
+  <label><input type="checkbox" id="eval-mic" autocomplete="off">
+    I consent to streaming my microphone to Google for this session, including a possible same-model reconnect.</label>
+  <button type="button" id="eval-start" class="small-button" disabled>Start cloud audio</button>
+  <button type="button" id="eval-stop" class="small-button" disabled>Stop audio</button>
+  <p id="live-status" role="status">Disconnected · Microphone off · Camera off</p>
+  <small id="eval-metrics"></small>
+</fieldset>

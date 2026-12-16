@@ -1,4 +1,4 @@
-// Transport boundary uses decoded Gemini Live messages. The only supplied
+// Transport boundary uses decoded Gemini Live messages. The default
 // transport is local and drops microphone bytes without retaining a recording.
 class MockLiveTransport {
   bufferedAmount = 0;
@@ -18,7 +18,9 @@ class MockLiveTransport {
 }
 
 class LiveEngine {
-  constructor({ onAudio, onInterrupt, onDisconnect, createTransport = () => new MockLiveTransport() }) {
+  constructor({ onAudio, onInterrupt, onDisconnect, onStatus, onMetric, createTransport = () => new MockLiveTransport() }) {
+    this.onStatus = onStatus;
+    this.onMetric = onMetric;
     this.createTransport = createTransport;
     this.onAudio = onAudio;
     this.onInterrupt = onInterrupt;
@@ -26,20 +28,22 @@ class LiveEngine {
     this.session = null;
   }
 
-  async start(model = "gemini-3.1-flash-live-preview") {
+  async start(model = "gemini-3.1-flash-live-preview", options) {
     if (this.session || typeof model !== "string" || !/^(models\/)?[A-Za-z0-9._-]+$/.test(model)) {
       throw new Error("Invalid Live session");
     }
-    const transport = this.createTransport();
+    const transport = options === undefined ? this.createTransport() : new GeminiLiveTransport(model, options, this);
     return new Promise((resolve, reject) => {
       const session = { transport, reject, ready: false };
       this.session = session;
-      const fail = () => {
+      const fail = (reason = "connection") => {
         if (this.session !== session) return;
+        const safe = ["quota", "auth"].includes(reason) ? reason : "connection";
+        if (options && !session.ready) reject(new Error(safe));
         this.stop();
-        if (session.ready) this.onDisconnect();
+        if (session.ready) this.onDisconnect(safe);
       };
-      session.timeout = setTimeout(fail, 5000);
+      session.timeout = setTimeout(fail, options ? 11000 : 5000);
       try {
         transport.open(message => {
           if (this.session !== session) return;
@@ -71,7 +75,7 @@ class LiveEngine {
             fail();
           }
         }, fail);
-        if (this.session === session) transport.send({
+        if (!options && this.session === session) transport.send({
           setup: {
             model: model.startsWith("models/") ? model : "models/" + model,
             systemInstruction: { parts: [{
@@ -97,7 +101,7 @@ class LiveEngine {
       return true;
     } catch {
       this.stop();
-      this.onDisconnect();
+      this.onDisconnect("connection");
       return false;
     }
   }

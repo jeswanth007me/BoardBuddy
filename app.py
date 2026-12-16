@@ -16,7 +16,7 @@ from itsdangerous import BadSignature, URLSafeSerializer
 from werkzeug.datastructures import CallbackDict
 from flask.sessions import SessionInterface, SessionMixin
 
-from ai import AIProvider, ProviderError
+from ai import AIProvider, ProviderError, live
 from ai.consent import ConsentLimit, ImageConsents
 from ai.gemini import DEFAULT_MODEL as GEMINI_DEFAULT_MODEL
 from ai.ollama import OllamaProvider
@@ -41,6 +41,7 @@ app.config.update(
     IMAGE_PROVIDER=os.environ.get("BOARDBUDDY_AI_PROVIDER", "ollama").strip().lower(),
     SECRET_KEY=os.environ.get("BOARDBUDDY_SECRET_KEY"),
     BOARDBUDDY_PASSWORD=os.environ.get("BOARDBUDDY_PASSWORD"),
+    LIVE_EVALUATION=os.getenv("BOARDBUDDY_LIVE_EVALUATION") == "1",
     LIVE_MOCK=os.environ.get("BOARDBUDDY_LIVE_MOCK") == "1",
     SESSION_COOKIE_HTTPONLY=True,
     SESSION_COOKIE_SECURE=True,
@@ -251,8 +252,33 @@ def enforce_csrf():
     abort(400, description="Invalid or missing CSRF token.")
 
 
+EVALUATION = live.Evaluation()
+
+
+@app.before_request
+def isolate_evaluation():
+    # A dedicated evaluation process has no relay, uploads, chat, or student routes.
+    if not app.config["LIVE_EVALUATION"]:
+        return
+    if request.endpoint in {"static", "logout"}:
+        return
+    if not live.configured(app.config):
+        abort(403)
+    if request.endpoint == "index":
+        return redirect(url_for("monitor"))
+    if request.endpoint not in {"login", "monitor", "live_evaluation"}:
+        abort(403)
+    if request_is_authenticated() and session.get("evaluator") is not True:
+        abort(403)
+
+
 @app.after_request
 def add_security_headers(response):
+    if app.config["LIVE_EVALUATION"]:
+        response.headers["Permissions-Policy"] = "camera=(), microphone=(self), display-capture=()"
+        response.headers["Content-Security-Policy"] = (
+            "default-src 'self'; connect-src 'self' wss://generativelanguage.googleapis.com; "
+            "frame-ancestors 'none'; form-action 'self'; object-src 'none'; base-uri 'none'")
     response.headers.setdefault("X-Content-Type-Options", "nosniff")
     response.headers.setdefault("Referrer-Policy", "same-origin")
     if request.endpoint != "static":
@@ -413,7 +439,10 @@ def login():
 
     supplied_password = request.form.get("password", "")
     expected_password = app.config.get("BOARDBUDDY_PASSWORD") or ""
-    if not hmac.compare_digest(supplied_password, expected_password):
+    if app.config["LIVE_EVALUATION"]:
+        expected_password = os.environ["BOARDBUDDY_EVALUATOR_PASSWORD"]
+        next_path = url_for("monitor")
+    if not hmac.compare_digest(supplied_password.encode(), expected_password.encode()):
         record_login_failure(client_ip)
         return render_template("login.html", next_path=next_path, error="Password not accepted."), 401
 
@@ -421,6 +450,8 @@ def login():
     session.clear()
     app.session_interface.regenerate(session)
     session["authenticated"] = True
+    if app.config["LIVE_EVALUATION"]:
+        session["evaluator"] = True
     session["csrf_token"] = secrets.token_urlsafe(32)
     session.permanent = True
     return redirect(next_path)
@@ -429,6 +460,7 @@ def login():
 @app.post("/logout")
 @login_required
 def logout():
+    EVALUATION.stop(session.sid)
     session.clear()
     return redirect(url_for("login"))
 
@@ -1501,9 +1533,54 @@ def live_session():
     return jsonify(active=True, camera=session["live_mock"]["camera"])
 
 
+@app.post("/api/live/evaluation")
+@login_required
+def live_evaluation():
+    if (not live.configured(app.config) or session.get("evaluator") is not True
+            or request.headers.get("Origin") != os.getenv("BOARDBUDDY_LIVE_ORIGIN")):
+        return jsonify(error="Evaluation unavailable."), 403
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify(error="Invalid request."), 400
+    action = data.get("action")
+    if action in ("stop", "check"):
+        if set(data) != {"action", "id"} or not isinstance(data["id"], str):
+            return jsonify(error="Invalid request."), 400
+        if action == "stop":
+            EVALUATION.stop(session.sid, data["id"])
+            return jsonify(active=False)
+        return jsonify(active=EVALUATION.valid(session.sid, data["id"]))
+
+    if (action != "start" or set(data) != {"action", "choice", "attempt", "microphone", "camera", "eligible"}
+            or data["choice"] not in ("primary", "fallback")
+            or data["camera"] is not False or data["microphone"] is not True or data["eligible"] is not True
+            or not isinstance(data["attempt"], str)
+            or not re.fullmatch(r"[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}", data["attempt"])):
+        return jsonify(error="Explicit evaluation consent required."), 400
+    attempt = data["attempt"]
+    model = live.models()[data["choice"]]
+    setup = live.setup_for(model)
+    if not EVALUATION.reserve(session.sid, attempt):
+        return jsonify(error="Evaluation busy or rate limited."), 429
+    try:
+        token = live.issue(setup)
+    except live.GrantError as error:
+        code = error.args[0]
+        EVALUATION.stop(session.sid, attempt)
+        return jsonify(error="Provider authorization unavailable."), code
+    if (not EVALUATION.valid(session.sid, attempt) or not live.configured(app.config)
+            or app.session_interface.sessions.get(session.sid) is not session.original_record):
+        EVALUATION.stop(session.sid, attempt)
+        return jsonify(error="Authorization ended."), 403
+    return jsonify(id=attempt, transport="gemini", token=token, setup=setup,
+                   seconds=live.SECONDS, model=model)
+
+
 @app.get("/monitor")
 @login_required
 def monitor():
+    if app.config["LIVE_EVALUATION"]:
+        return render_template("live_lab.html", live_models=live.models())
     return render_template("monitor.html")
 
 

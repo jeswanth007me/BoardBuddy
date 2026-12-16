@@ -1,0 +1,104 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const vm = require("node:vm");
+const { readFileSync } = require("node:fs");
+const source = ["transport", "engine"].map(name =>
+  readFileSync(require.resolve("../static/live-" + name + ".js"), "utf8")).join("\n");
+const model = "gemini-4-live";
+const options = {
+  token: "auth_tokens/fixture+test",
+  setup: { model: "models/" + model, generationConfig: { responseModalities: ["AUDIO"] },
+    realtimeInputConfig: { automaticActivityDetection: { disabled: false } },
+    sessionResumption: {}, contextWindowCompression: { slidingWindow: {} } },
+};
+const pcm = Uint8Array.of(1, 2);
+
+function fixture() {
+  const sockets = [], events = [], timers = new Map();
+  let now = 0;
+  class WebSocket {
+    sent = [];
+    bufferedAmount = 0;
+    constructor(url) { this.url = url; sockets.push(this); }
+    send(json) { this.sent.push(JSON.parse(json)); }
+    receive(data) { this.onmessage({ data: JSON.stringify(data) }); }
+    ready() { this.onopen(); this.receive({ setupComplete: {} }); }
+    close() { this.closed = true; }
+  }
+  const Engine = vm.runInNewContext(source + "\nLiveEngine", {
+    WebSocket, TextDecoder, Uint8Array, atob, btoa, performance: { now: () => ++now },
+    setTimeout(fn, ms) { timers.set(fn, ms); return fn; }, clearTimeout(fn) { timers.delete(fn); },
+  });
+  const engine = new Engine({
+    onAudio: bytes => events.push(bytes), onDisconnect: reason => events.push(reason),
+    onStatus: state => events.push(state), onMetric: name => events.push(name),
+    onInterrupt: () => events.push("cancel"),
+  });
+  return { engine, sockets, events, timers };
+}
+
+test("constrained ephemeral socket defers audio until setup and instruments binary replies", async () => {
+  const { engine, sockets, events } = fixture();
+  await assert.rejects(engine.start(model, { ...options, token: "permanent" }), /auth/);
+  await assert.rejects(engine.start("other", options), /auth/);
+  assert.equal(sockets.length, 0);
+  const pending = engine.start(model, options);
+  const socket = sockets[0];
+  assert.match(socket.url, /v1beta\.GenerativeService\.BidiGenerateContentConstrained\?access_token=auth_tokens%2Ffixture%2Btest$/);
+  assert.equal(engine.sendAudio(pcm), false);
+  socket.ready();
+  await pending;
+  assert.deepEqual(socket.sent, [{ setup: options.setup }]);
+  assert.equal(engine.sendAudio(pcm), true);
+  assert.deepEqual(socket.sent[1], { realtimeInput: { audio: { mimeType: "audio/pcm;rate=16000", data: "AQI=" } } });
+  const part = { inlineData: { mimeType: "audio/pcm;rate=24000", data: "AQI=" } };
+  socket.onmessage({ data: new TextEncoder().encode(JSON.stringify({ serverContent: { modelTurn: { parts: [part] } } })).buffer });
+  socket.receive({ serverContent: { interrupted: true } });
+  assert.deepEqual(events, ["setup", "connected", pcm, "firstAudio", "cancel", "interruption"]);
+  engine.stop();
+  assert.ok(socket.closed);
+});
+
+test("resume once with latest handle, no stale audio, no model switch", async () => {
+  const { engine, sockets, timers, events } = fixture();
+  const pending = engine.start(model, options);
+  sockets[0].ready();
+  await pending;
+  const update = { sessionResumptionUpdate: { resumable: true, newHandle: "fixture" } };
+  sockets[0].receive(update);
+  sockets[0].receive({ goAway: {} });
+  assert.equal(engine.sendAudio(pcm), false);
+  assert.equal(events.at(-1), "reconnecting");
+  const [[resume, delay]] = timers;
+  assert.equal(delay, 750);
+  resume();
+  sockets[1].ready();
+  assert.deepEqual(sockets[1].sent, [{ setup: { ...options.setup, sessionResumption: { handle: "fixture" } } }]);
+  sockets[1].receive(update);
+  sockets[1].onclose({ code: 1006 });
+  assert.equal(events.at(-1), "connection");
+  assert.equal(timers.size, 0);
+});
+
+test("quota and auth fail closed without retry or raw error disclosure", async () => {
+  for (const [code, reason, expected] of [[1011, "quota secret", "quota"], [1008, "secret", "auth"]]) {
+    const { engine, sockets, timers, events } = fixture();
+    const pending = engine.start(model, options);
+    sockets[0].onclose({ code, reason });
+    await assert.rejects(pending, { message: expected });
+    assert.equal(timers.size, 0);
+    assert.deepEqual(events, []);
+  }
+});
+
+test("stop during reconnect cancels pending socket", async () => {
+  const { engine, sockets, timers } = fixture();
+  const pending = engine.start(model, options);
+  sockets[0].ready();
+  await pending;
+  sockets[0].receive({ sessionResumptionUpdate: { resumable: true, newHandle: "fixture" } });
+  sockets[0].onclose({ code: 1006 });
+  assert.equal(timers.size, 1);
+  engine.stop();
+  assert.equal(timers.size, 0);
+});
