@@ -92,6 +92,7 @@ let selectedFile = null;
 let previewUrl = null;
 let inventory = [];
 let projects = [];
+let goal = {};
 let activeProjectId = null;
 let selectedPlan = null;
 let completedSteps = new Set();
@@ -375,7 +376,13 @@ function evaluateProject(project) {
   return { readiness, badgeText, confirmedCount, total, partsStatus };
 }
 
+function updateGoal(data) {
+  goal = data.intention || {};
+  if (goal.label) document.querySelector("#goal-label").textContent = goal.label;
+}
+
 function applyPlan(data) {
+  updateGoal(data);
   projects = data.projects;
   activeProjectId = data.active_project_id;
   selectedPlan = null;
@@ -406,6 +413,10 @@ async function loadProjects() {
     if (acceptPlan.disabled || previous !== activeProjectId) return;
     planError.textContent = "";
     if (!projects.length || activeProjectId !== data.active_project_id) applyPlan(data);
+    else if (data.intention && data.intention.label !== goal.label) {
+      updateGoal(data);
+      renderProjects();
+    }
   } catch {
     planError.textContent = "Could not load experiments. Reload the page to try again.";
   }
@@ -426,7 +437,7 @@ async function savePlan(projectId) {
     const response = await fetch("/api/plan", {
       method: "POST",
       headers: { "X-CSRF-Token": csrfToken, "Content-Type": "application/json" },
-      body: JSON.stringify(projectId ? { project_id: projectId, accepted: true } : { project_id: null }),
+      body: JSON.stringify(projectId ? { project_id: projectId, accepted: true } : { project_id: null, leaving: activeProjectId }),
     });
     if (!response.ok) throw new Error();
     applyPlan(await response.json());
@@ -443,7 +454,11 @@ acceptPlan.addEventListener("click", () => {
   if (selectedPlan) savePlan(selectedPlan.id);
 });
 cancelPlan.addEventListener("click", () => reviewPlan(null));
-leavePlan.addEventListener("click", () => savePlan(null));
+leavePlan.addEventListener("click", () => {
+  if (window.confirm("Leave the accepted experiment? Your step and safety check marks will reset. Your inventory will stay.")) {
+    savePlan(null);
+  }
+});
 
 function renderProjects() {
   planOptions.hidden = Boolean(activeProjectId || selectedPlan) || !projects.length;
@@ -465,7 +480,12 @@ function renderProjects() {
   }
 
   planStatus.textContent = "Confirm your components to see matching suggestions, or browse the catalog.";
-  if (!inventory.some(item => item.confirmed && item.name.trim())) return;
+  if (goal.mode === "cookbook") {
+    planStatus.textContent = "Your lab instructions are saved. Guided cookbook planning is coming later. The catalog contains separate experiments.";
+    return;
+  }
+  const byIdea = goal.mode === "idea";
+  if (!byIdea && !inventory.some(item => item.confirmed && item.name.trim())) return;
 
   for (const proj of projects) {
     const evaluation = evaluateProject(proj);
@@ -473,7 +493,7 @@ function renderProjects() {
     const relevant = evaluation.partsStatus.some(part =>
       part.status === "confirmed" && part.id !== "usb" && projects.every(other =>
         other === proj || !other.required_parts.some(req => req.id === part.id)));
-    if (!relevant) continue;
+    if (byIdea ? !goal.matches.includes(proj.id) : !relevant) continue;
 
     const card = document.createElement("article");
     card.className = "project-card";
@@ -491,6 +511,12 @@ function renderProjects() {
     projectsGrid.append(card);
   }
   projectsGrid.hidden = !projectsGrid.childElementCount;
+  if (byIdea) {
+    planStatus.textContent = projectsGrid.hidden
+      ? "No reviewed template matches those keywords. Edit your goal or browse the catalog."
+      : "Possible matches by keyword. Check your equipment and requirements before accepting a template.";
+    return;
+  }
   planStatus.textContent = projectsGrid.hidden
     ? "No specific match yet. Confirm more parts or browse the catalog."
     : "These experiments match a confirmed part. Check the remaining equipment before you begin.";

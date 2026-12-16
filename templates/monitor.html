@@ -19,7 +19,7 @@
         <span>BoardBuddy Command Centre</span>
       </a>
       <div class="nav-links">
-        <a class="camera-link" href="/">Workbench inventory</a>
+        <a class="camera-link" href="/dashboard">Workbench inventory</a>
         <a class="camera-link" href="/camera">Phone camera</a>
       </div>
       <form class="logout-form" action="{{ url_for('logout') }}" method="post">
@@ -93,7 +93,8 @@
             <span class="model-tag" id="chat-model-tag">Ollama · {{ ollama_model }}</span>
           </div>
 
-          <a class="camera-link" href="/#project-recommendations">Choose or change your experiment</a>
+          {% include "goal.html" %}
+          <a class="camera-link" href="/dashboard#project-recommendations">Choose or change your experiment</a>
           <div class="assistant-context-box" id="accepted-plan" hidden>
             <div class="context-top-line">
               <strong id="experiment-title"></strong>

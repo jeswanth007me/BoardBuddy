@@ -68,6 +68,7 @@ class InMemorySessionInterface(SessionInterface):
 
     def __init__(self):
         self.sessions = {}
+        self.write_lock = threading.Lock()
 
     def _serializer(self, app):
         return URLSafeSerializer(app.secret_key, salt="boardbuddy-session-id")
@@ -91,13 +92,16 @@ class InMemorySessionInterface(SessionInterface):
         if record is None:
             return self.session_class(sid=secrets.token_urlsafe(32), new=True)
         data, _expires_at = record
-        return self.session_class(data, sid=sid)
+        opened = self.session_class(data, sid=sid)
+        opened.original_record = record
+        return opened
 
     def save_session(self, app, session, response):
         self._remove_expired()
         cookie_name = self.get_cookie_name(app)
         if not session:
-            self.sessions.pop(session.sid, None)
+            with self.write_lock:
+                self.sessions.pop(session.sid, None)
             response.delete_cookie(
                 cookie_name,
                 domain=self.get_cookie_domain(app),
@@ -110,7 +114,14 @@ class InMemorySessionInterface(SessionInterface):
 
         if session.modified or session.new:
             expires_at = time.time() + app.permanent_session_lifetime.total_seconds()
-            self.sessions[session.sid] = (dict(session), expires_at)
+            with self.write_lock:
+                # A delayed goal or plan save must not undo a newer choice or logout.
+                if not session.new and self.sessions.get(session.sid) is not session.original_record:
+                    response.status_code = 409
+                    response.content_type = "application/json"
+                    response.set_data(json.dumps({"error": "Session changed. Reload and try again."}))
+                    return
+                self.sessions[session.sid] = (dict(session), expires_at)
             cookie_value = self._serializer(app).dumps(session.sid)
             response.set_cookie(
                 cookie_name,
@@ -124,7 +135,8 @@ class InMemorySessionInterface(SessionInterface):
             )
 
     def regenerate(self, session):
-        self.sessions.pop(session.sid, None)
+        with self.write_lock:
+            self.sessions.pop(session.sid, None)
         session.sid = secrets.token_urlsafe(32)
         session.new = True
         session.modified = True
@@ -217,6 +229,7 @@ def inject_csrf_token():
         "csrf_token": csrf_token,
         "cloud_images": app.config["IMAGE_PROVIDER"] == "gemini",
         "ollama_model": MODEL,
+        "intention_summary": intention_summary,
     }
 
 
@@ -320,7 +333,56 @@ def parse_components(content):
 @app.get("/")
 @login_required
 def index():
-    return render_template("index.html")
+    return workbench(not session.get("intention") and not session.get("accepted_project_id"))
+
+
+@app.get("/welcome")
+@login_required
+def welcome():
+    return workbench(True)
+
+
+@app.get("/dashboard")
+@login_required
+def dashboard():
+    return workbench(False)
+
+
+def workbench(show_welcome):
+    return render_template("index.html", show_welcome=show_welcome, intention=session.get("intention", {}))
+
+
+# Keep one draft per mode. Equipment notes are never inventory records.
+INTENTION_FIELDS = {
+    "discover": {},
+    "idea": {"idea": 500, "equipment": 500, "requirements": 500},
+    "cookbook": {"title": 120, "instructions": 8000},
+}
+
+
+@app.route("/api/intention", methods=["GET", "POST"])
+@login_required
+def student_intention():
+    saved = session.get("intention", {})
+    if request.method == "GET":
+        return jsonify(saved)
+    data = request.get_json(silent=True)
+    mode = data.get("mode") if isinstance(data, dict) else None
+    if not isinstance(mode, str) or mode not in INTENTION_FIELDS:
+        return jsonify(error="Choose a learning mode."), 400
+    fields = INTENTION_FIELDS[mode]
+    if data.keys() - fields.keys() - {"mode"}:
+        return jsonify(error="Unexpected fields for this mode."), 400
+    draft = {"mode": mode}
+    for key, limit in fields.items():
+        value = data.get(key, "")
+        if (not isinstance(value, str) or len(value) > limit
+                or re.search(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff]", value)
+                or (key not in ("equipment", "requirements") and not value.strip())):
+            return jsonify(error=f"Check {key} (up to {limit} characters)."), 400
+        draft[key] = value
+    session["intention"] = {**saved, **draft}
+    return jsonify(session["intention"])
 
 
 @app.get("/camera")
@@ -1051,6 +1113,31 @@ AVAILABLE_PROJECTS = {
 }
 
 
+IDEA_KEYWORDS = {
+    "esp32-temp": {"temperature", "humidity", "climate", "weather", "thermometer", "dht22"},
+    "led-blinker": {"led", "leds", "indicator", "blink", "blinks", "blinking", "flashing"},
+    "ldr-sensor": {"ldr", "photoresistor", "nightlight", "darkness", "light sensor", "night light"},
+}
+
+
+def intention_summary():
+    draft = session.get("intention", {})
+    mode = draft.get("mode")
+    matches = []
+    if mode == "idea":
+        label = "My idea · " + draft["idea"]
+        goal = " " + " ".join(re.findall(r"\w+", draft["idea"].lower())) + " "
+        matches = [key for key, terms in IDEA_KEYWORDS.items()
+                   if key in AVAILABLE_PROJECTS and any(f" {term} " in goal for term in terms)]
+    elif mode == "cookbook":
+        label = "Cookbook saved for this session · " + draft["title"]
+    elif mode == "discover":
+        label = "Discover what I can build"
+    else:
+        label = "Choose a learning goal"
+    return {"mode": mode, "label": label, "matches": matches}
+
+
 @app.get("/api/projects")
 @login_required
 def get_projects():
@@ -1066,7 +1153,12 @@ def experiment_plan():
         if not isinstance(data, dict) or "project_id" not in data:
             return jsonify(error="Choose an experiment or explicitly clear the plan."), 400
         project_id = data["project_id"]
+        active = session.get("accepted_project_id")
+        if active and project_id not in (None, active):
+            return jsonify(error="Leave the accepted plan before choosing another."), 409
         if project_id is None:
+            if data.get("leaving", active) != active:
+                return jsonify(error="Your plan changed. Review it again."), 409
             session.pop("accepted_project_id", None)
         elif not isinstance(project_id, str) or project_id not in AVAILABLE_PROJECTS:
             return jsonify(error="Experiment unavailable."), 404
@@ -1081,7 +1173,7 @@ def experiment_plan():
         project if key == active else {field: project[field] for field in fields}
         for key, project in AVAILABLE_PROJECTS.items()
     ]
-    return jsonify(active_project_id=active, projects=projects)
+    return jsonify(active_project_id=active, projects=projects, intention=intention_summary())
 
 
 @app.get("/api/inventory")

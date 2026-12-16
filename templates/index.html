@@ -8,10 +8,16 @@
   <title>BoardBuddy | Electronics lab assistant</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='styles.css') }}">
   <script src="{{ url_for('static', filename='image-consent.js') }}" defer></script>
+  {% if show_welcome %}
+  <link rel="stylesheet" href="{{ url_for('static', filename='welcome.css') }}">
+  <script src="{{ url_for('static', filename='welcome.js') }}" defer></script>
+  {% else %}
   <script src="{{ url_for('static', filename='app.js') }}" defer></script>
+  {% endif %}
 </head>
 <body data-image-provider="{{ 'gemini' if cloud_images else 'ollama' }}">
-  <div class="app-shell">
+  {% include "welcome.html" %}
+  <div class="app-shell"{% if show_welcome %} hidden{% endif %}>
     <header class="topbar">
       <a class="brand" href="/" aria-label="BoardBuddy home">
         <span class="brand-mark" aria-hidden="true">BB</span>
@@ -32,6 +38,7 @@
     </header>
 
     <main>
+      {% include "goal.html" %}
       <section class="intro-row" aria-labelledby="page-title">
         <div>
           <p class="eyebrow">YOUR ELECTRONICS LAB TEACHER</p>

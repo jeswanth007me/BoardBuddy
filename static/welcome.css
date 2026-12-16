@@ -1,0 +1,49 @@
+.welcome { max-width: 1100px; padding: 0 5% 36px; margin: auto; color: #47574f; font-size: 15px; line-height: 1.5; }
+.welcome header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px; padding: 16px 0; border-bottom: 1px solid var(--line); }
+.welcome .brand { margin-right: auto; }
+.welcome a:not(.brand), .welcome summary, #welcome-back { color: var(--green); font-weight: bold; cursor: pointer; }
+.welcome .logout-button { color: var(--ink); font-size: 14px; min-height: 44px; }
+.welcome :focus-visible { outline: 3px solid var(--blue); outline-offset: 4px; }
+.welcome main { text-align: center; margin-top: clamp(28px, 8vh, 88px); }
+.welcome h1 { color: var(--ink); font-size: clamp(32px, 4.5vw, 52px); }
+.welcome .eyebrow { font-size: 12px; }
+.welcome-modes { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; margin: 36px 0 24px; }
+.welcome-modes button {
+  --accent: var(--green);
+  --tint: var(--green-soft);
+  display: flex;
+  flex-direction: column;
+  align-items: start;
+  gap: 14px;
+  text-align: left;
+  padding: clamp(16px, 2vw, 28px);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  box-shadow: 0 4px 16px #263b2c0a;
+  cursor: pointer;
+}
+.welcome-modes [data-mode="idea"] { --accent: #a64420; --tint: var(--orange-soft); }
+.welcome-modes [data-mode="cookbook"] { --accent: var(--blue); --tint: var(--blue-soft); }
+.welcome-modes button:is(:hover, [aria-current]) { border-color: var(--accent); background: var(--tint); }
+.welcome-modes svg { padding: 8px; background: var(--tint); border-radius: 12px; stroke: var(--accent); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; fill: none; }
+.welcome-modes strong { font-size: 20px; line-height: 1.2; color: var(--ink); }
+.welcome-modes b { color: var(--accent); margin-top: auto; }
+.welcome details { max-width: 580px; margin: 16px auto; }
+.welcome summary { padding: 10px; }
+.welcome .privacy-note { font-size: 14px; color: inherit; }
+#welcome-editor { max-width: 620px; margin: 0 auto 24px; text-align: left; }
+#welcome-editor h1 { margin: 10px 0; font-size: 34px; }
+#welcome-editor label { display: block; color: var(--ink); font-weight: bold; margin: 16px 0; }
+#welcome-editor :is(input, textarea) { display: block; width: 100%; margin-top: 6px; padding: 10px; border: 1px solid #84948a; border-radius: 6px; font-size: 16px; line-height: 1.45; font-family: inherit; font-weight: normal; resize: vertical; }
+#welcome-editor button { min-height: 44px; font-size: 16px; }
+#welcome-back { background: transparent; border: 0; padding: 0; }
+#welcome-error { color: #992f14; font-weight: bold; }
+@media (max-width: 760px) {
+  .welcome .brand { width: 100%; }
+  .welcome header { justify-content: space-between; }
+  .welcome-modes { grid-template-columns: 1fr; margin-top: 24px; gap: 12px; }
+  .welcome-modes button { display: grid; grid-template-columns: auto 1fr; gap: 6px 12px; }
+  .welcome-modes svg { grid-row: 1 / 4; width: 40px; height: 40px; }
+  .welcome-modes strong { font-size: 18px; }
+}

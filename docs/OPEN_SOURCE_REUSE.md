@@ -10,3 +10,9 @@ No third-party source was adapted in this phase. BoardBuddy's original code rema
 ## AI assistance
 
 OpenAI Codex and specialist subagents assisted with implementation, UX review, regression analysis, tests and documentation. Tests use synthetic fixtures and mocked inference. No live inference or model training was part of this work. For competition submission, disclose the tools, models and data actually used and credit external contributions.
+
+## Phase 2B
+
+- Relay (Apache 2.0, revision `8fa8af479a352459b7d4ca3ec88ff155aded060b`, linked above) informed the progression from a student goal to lesson selection, review and explicit acceptance. Dashboard and monitor show the goal separately from the accepted experiment. The teacher retains its existing stage restrictions. Student drafts stay out of model prompts.
+- Agency Agents (MIT, revision `dca2ec4dfad654e7e0b355786aa79566ecdeb7d1`, linked above) informed the Rapid Prototyper, UX Architect and Code Reviewer briefs. OpenAI Codex and these subagents assisted with design, original Flask, Jinja, CSS and JavaScript implementation, review and regression tests.
+- No upstream files, interface assets, prompts, dependencies or private Ohmlet material were copied or adapted. No upstream modifications or new third-party notices apply.

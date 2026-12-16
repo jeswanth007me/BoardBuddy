@@ -1386,3 +1386,14 @@ h3 { margin: 0; font-size: 13px; letter-spacing: 0; }
 #image-consent::backdrop { background: rgb(10 21 31 / 70%); }
 #image-consent h2 { margin: 0 0 12px; font-size: 19px; }
 #image-consent img { display: block; width: 100%; height: min(33dvh, 320px); object-fit: contain; background: #141a21; }
+
+.student-goal {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px 16px;
+  margin: 14px 0;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.student-goal a { color: #176045; font-weight: 650; }

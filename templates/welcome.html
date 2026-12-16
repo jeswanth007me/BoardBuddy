@@ -1,0 +1,68 @@
+{% if show_welcome %}
+<div class="welcome">
+  <header>
+    <a class="brand" href="/"><span class="brand-mark" aria-hidden="true">BB</span>BoardBuddy</a>
+    <a href="/camera">Phone camera</a>
+    <form action="{{ url_for('logout') }}" method="post">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <button class="logout-button" type="submit">Sign out</button>
+    </form>
+  </header>
+  <main>
+    <div id="welcome-choices">
+      <p class="eyebrow">YOUR ELECTRONICS TEACHER</p>
+      <h1>Where would you like to start?</h1>
+      <div class="welcome-modes">
+        {% for mode, label, hint, icon in [
+          ('discover', 'Discover what I can build', 'Connect your camera or upload a photo. Confirm your parts to find matching experiments.', 'M3 10V5Q3 3 5 3H10 M22 3H27Q29 3 29 5V10 M29 22V27Q29 29 27 29H22 M10 29H5Q3 29 3 27V22 M5 16H10V12H22V20H10V16 M22 16H27 M14 12V20 M18 12V20'),
+          ('idea', 'Build my own idea', 'Describe your idea and equipment. Look for a match among reviewed experiments.', 'M12 22C12 18 7 17 7 12A9 9 0 1 1 25 12C25 17 20 18 20 22Z M13 26H19 M15 29H17 M16 22V15L12 11 M16 15L20 11'),
+          ('cookbook', 'Follow my cookbook', 'Save your lab instructions for this session. Guided cookbook planning is coming later.', 'M16 8Q10 4 3 6V25Q10 23 16 27Q22 23 29 25V6Q22 4 16 8V27 M7 12L12 13 M7 16L12 17 M20 13L25 12 M20 17L25 16')
+        ] %}
+          <button type="button" data-mode="{{ mode }}" {% if intention.get('mode') == mode %}aria-current="true"{% endif %}>
+            <svg width="48" height="48" viewBox="0 0 32 32" aria-hidden="true"><path d="{{ icon }}"/></svg>
+            <strong>{{ label }}</strong>
+            <span>{{ hint }}</span>
+            <b>{% if intention.get('mode') == mode %}Current choice{% else %}{{ 'Open dashboard' if mode == 'discover' else 'Get started' }}{% endif %} <span aria-hidden="true">→</span></b>
+          </button>
+        {% endfor %}
+      </div>
+    </div>
+    <div id="welcome-editor" hidden>
+      <button type="button" id="welcome-back">← All choices</button>
+      <form method="post" data-editor="idea" hidden>
+        <h1>Build my own idea</h1>
+        <p>I can help you find a reviewed experiment. I can’t generate a custom plan yet.</p>
+        <label>What would you like to build?
+          <textarea required rows="3" name="idea" maxlength="500" placeholder="A blinking LED">{{ intention.get('idea', '') }}</textarea>
+        </label>
+        <label>Available equipment (optional)
+          <textarea rows="2" name="equipment" maxlength="500" placeholder="List parts to confirm later">{{ intention.get('equipment', '') }}</textarea>
+        </label>
+        <label>Requirements (optional)
+          <textarea rows="2" name="requirements" maxlength="500" placeholder="Time limits, materials or other constraints">{{ intention.get('requirements', '') }}</textarea>
+        </label>
+        <button class="primary-button" type="submit">Save and look for matches</button>
+      </form>
+      <form method="post" data-editor="cookbook" hidden>
+        <h1>Follow my cookbook</h1>
+        <p>Save plain text for this session. Guided planning and file imports aren’t available yet.</p>
+        <label>Experiment title
+          <input required name="title" maxlength="120" value="{{ intention.get('title', '') }}">
+        </label>
+        <label>Paste lab instructions (up to 8,000 characters)
+          <textarea required rows="8" name="instructions" maxlength="8000">{{ intention.get('instructions', '') }}</textarea>
+        </label>
+        <button class="primary-button" type="submit">Save instructions</button>
+      </form>
+    </div>
+    <p role="alert" id="welcome-error"></p>
+    <p>Changing modes keeps your confirmed parts.{% if session.get('accepted_project_id') %} Your accepted experiment stays active.{% endif %}</p>
+    <a href="/dashboard">Go to dashboard</a>
+    <details>
+      <summary>Camera and image privacy</summary>
+      {% include "image_privacy.html" %}
+      {% if cloud_images %}<p>Photo identification is disabled in preview. You can add parts manually.</p>{% endif %}
+    </details>
+  </main>
+</div>
+{% endif %}

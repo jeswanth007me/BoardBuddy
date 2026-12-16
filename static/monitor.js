@@ -339,6 +339,7 @@ async function loadProjects() {
     // Leave inventory, camera and general questions usable without a plan.
   }
   if (request !== planRequest) return;
+  if (data?.intention) document.querySelector("#goal-label").textContent = data.intention.label;
   projects = data?.projects || [];
   const accepted = projects.find(p => p.id === data.active_project_id && p.steps?.length);
   const nextId = accepted?.id || null;

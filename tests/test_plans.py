@@ -125,3 +125,88 @@ class PlanTests(unittest.TestCase):
         for html in (home, monitor):
             self.assertNotIn("ESP32", html)
             self.assertNotIn("DHT22", html)
+
+    def test_intention_requires_login_and_csrf(self):
+        anonymous = app.app.test_client()
+        path = "/api/intention"
+        for page in ("/welcome", "/dashboard"):
+            self.assertEqual(anonymous.get(page, base_url=BASE).status_code, 302)
+        self.assertEqual(anonymous.get(path, base_url=BASE).status_code, 401)
+        data = {"mode": "discover"}
+        self.assertEqual(anonymous.post(path, base_url=BASE, json=data).status_code, 401)
+        self.assertEqual(self.client.post(path, base_url=BASE, json=data).status_code, 400)
+        self.assertEqual(self.client.get(path, base_url=BASE).json, {})
+
+    def test_invalid_mode_or_draft_does_not_change_selection(self):
+        path = "/api/intention"
+        self.post({"mode": "discover"}, path)
+        for data in ([], {}, {"mode": []}, {"mode": "auto"}, {"mode": "idea", "idea": " "},
+                     {"mode": "idea", "idea": "x" * 501}, {"mode": "idea", "idea": "x", "equipment": []},
+                     {"mode": "cookbook", "title": "Lab", "instructions": "x" * 8001},
+                     {"mode": "cookbook", "instructions": "lab"}, {"mode": "discover", **ACCEPT}):
+            self.assertEqual(self.post(data, path).status_code, 400)
+        self.assertEqual(self.client.get(path, base_url=BASE).json, {"mode": "discover"})
+
+    def test_welcome_navigation_and_isolated_drafts(self):
+        def page(path):
+            return self.client.get(path, base_url=BASE).get_data(as_text=True)
+
+        self.assertIn('id="welcome-choices"', page("/"))
+        self.assertNotIn('id="welcome-choices"', page("/dashboard"))
+        path = "/api/intention"
+        idea = {"mode": "idea", "idea": "A light that blinks", "equipment": "LED", "requirements": "Portable"}
+        self.assertEqual(self.post(idea, path).json, idea)
+        self.assertEqual(self.plan()["intention"]["matches"], ["led-blinker"])
+        self.assertNotIn('id="welcome-choices"', page("/"))
+        self.assertFalse(app.INVENTORY.get_all())
+        book = {"mode": "cookbook", "title": "My lab", "instructions": "First line\n  Second line"}
+        self.post(book, path)
+        for url in ("/dashboard", "/monitor"):
+            self.assertIn("My lab", page(url))
+            self.assertNotIn("Second line", page(url))
+        self.post({"mode": "discover"}, path)
+        self.assertEqual(self.client.get(path, base_url=BASE).json, {**idea, **book, "mode": "discover"})
+        self.assertIn("Second line", page("/welcome"))
+        self.assertIsNone(self.plan()["active_project_id"])
+        other = self.student()
+        self.assertEqual(other.get(path, base_url=BASE).json, {})
+        self.assertNotIn(b"My lab", other.get("/welcome", base_url=BASE).data)
+
+    def test_untrusted_drafts_are_plain_text_only(self):
+        payload = '"></textarea><script>alert(1)</script>'
+        for data in ({"mode": "idea", "idea": payload},
+                     {"mode": "cookbook", "title": payload, "instructions": payload}):
+            self.assertEqual(self.post(data, "/api/intention").status_code, 200)
+            self.assertEqual(self.plan()["intention"]["matches"], [])
+            for url in ("/welcome", "/dashboard", "/monitor"):
+                html = self.client.get(url, base_url=BASE).get_data(as_text=True)
+                self.assertNotIn(payload, html)
+                self.assertIn("&lt;script&gt;", html)
+        self.post({"message": "Hello"}, "/api/chat")
+        self.assertNotIn(payload, self.chat.call_args.args[0])
+
+    def test_mode_changes_preserve_inventory_and_accepted_plan(self):
+        self.post({"name": "LED", "confirmed": True}, "/api/inventory")
+        before = app.INVENTORY.get_all()
+        self.post(ACCEPT)
+        for draft in ({"mode": "discover"}, {"mode": "idea", "idea": "Monitor temperature"},
+                      {"mode": "cookbook", "title": "Sensor", "instructions": "Measure"}):
+            self.assertEqual(self.post(draft, "/api/intention").status_code, 200)
+            self.assertEqual(self.plan()["active_project_id"], "led-blinker")
+            self.assertEqual(app.INVENTORY.get_all(), before)
+        self.assertEqual(self.post({**ACCEPT, "project_id": "ldr-sensor"}).status_code, 409)
+        self.assertEqual(self.post({"project_id": None, "leaving": "ldr-sensor"}).status_code, 409)
+        self.assertEqual(self.plan()["active_project_id"], "led-blinker")
+
+    def test_stale_intention_save_cannot_undo_a_new_plan(self):
+        interface = app.app.session_interface
+        cookie = self.client.get_cookie("session")
+        with app.app.test_request_context("/api/intention", base_url=BASE,
+                                          headers={"Cookie": f"session={cookie.value}"}):
+            stale = interface.open_session(app.app, app.request)
+            stale["intention"] = {"mode": "discover"}
+            self.assertEqual(self.post(ACCEPT).status_code, 200)
+            response = app.app.response_class()
+            interface.save_session(app.app, stale, response)
+            self.assertEqual(response.status_code, 409)
+        self.assertEqual(self.plan()["active_project_id"], "led-blinker")

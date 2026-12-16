@@ -20,7 +20,7 @@ class Element {
 
 const settle = () => new Promise(resolve => setImmediate(resolve));
 
-async function dashboard(items = []) {
+async function dashboard(items = [], intention) {
   const elements = {};
   const get = id => elements[id] ||= new Element();
   get("#csrf").content = "fixture";
@@ -49,7 +49,7 @@ async function dashboard(items = []) {
         active = JSON.parse(options.body).project_id;
       }
       return Response.json({
-        active_project_id: active,
+        active_project_id: active, intention,
         projects: projects.map(p => p.id === active ? { ...p, steps: ["Review parts"] } : p),
       });
     },
@@ -104,4 +104,21 @@ test("only the matching suggestion appears, and acceptance is separate from sele
   assert.equal(get("#active-project-section").hidden, true);
   assert.equal(get("#project-steps").childElementCount, 0);
   assert.equal(grid.childElementCount, 1);
+});
+
+test("idea matches remain suggestions and leaving an accepted plan needs confirmation", async () => {
+  const { get, posts, window } = await dashboard([], {mode: "idea", label: "LED", matches: ["light"]});
+  const cards = get("#projects-grid").children;
+  assert.equal(cards.length, 1);
+  cards[0].listeners.click();
+  assert.equal(posts.length, 0);
+  get("#accept-plan").listeners.click();
+  await settle();
+  window.confirm = () => false;
+  get("#leave-plan").listeners.click();
+  assert.equal(posts.length, 1);
+  window.confirm = () => true;
+  get("#leave-plan").listeners.click();
+  await settle();
+  assert.deepEqual(JSON.parse(posts[1].body), { project_id: null, leaving: "light" });
 });

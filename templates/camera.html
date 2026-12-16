@@ -18,7 +18,7 @@
         <span class="brand-mark" aria-hidden="true">BB</span>
         <span>BoardBuddy</span>
       </a>
-      <a class="camera-link" href="/">Back to workbench</a>
+      <a class="camera-link" href="/dashboard">Back to workbench</a>
       <form class="logout-form" action="{{ url_for('logout') }}" method="post">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         <button class="logout-button" type="submit">Sign out</button>
