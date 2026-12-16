@@ -152,6 +152,7 @@ async function pollRelay() {
       currentRelayState = "disconnected";
       clearImage();
       setBadge("disconnected", "SIGNED OUT");
+      window.dispatchEvent(new Event("boardbuddy-signout"));
       if (detail) detail.textContent = "Your session ended. Reload this page and sign in again.";
       return;
     }

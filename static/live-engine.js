@@ -1,0 +1,113 @@
+// Transport boundary uses decoded Gemini Live messages. The only supplied
+// transport is local and drops microphone bytes without retaining a recording.
+class MockLiveTransport {
+  bufferedAmount = 0;
+
+  open(receive, disconnect) {
+    this.receive = receive;
+    this.disconnect = disconnect;
+  }
+
+  send(message) {
+    if (message.setup) queueMicrotask(() => this.receive?.({ setupComplete: {} }));
+  }
+
+  close() {
+    this.receive = this.disconnect = null;
+  }
+}
+
+class LiveEngine {
+  constructor({ onAudio, onInterrupt, onDisconnect, createTransport = () => new MockLiveTransport() }) {
+    this.createTransport = createTransport;
+    this.onAudio = onAudio;
+    this.onInterrupt = onInterrupt;
+    this.onDisconnect = onDisconnect;
+    this.session = null;
+  }
+
+  async start(model = "gemini-3.1-flash-live-preview") {
+    if (this.session || typeof model !== "string" || !/^(models\/)?[A-Za-z0-9._-]+$/.test(model)) {
+      throw new Error("Invalid Live session");
+    }
+    const transport = this.createTransport();
+    return new Promise((resolve, reject) => {
+      const session = { transport, reject, ready: false };
+      this.session = session;
+      const fail = () => {
+        if (this.session !== session) return;
+        this.stop();
+        if (session.ready) this.onDisconnect();
+      };
+      session.timeout = setTimeout(fail, 5000);
+      try {
+        transport.open(message => {
+          if (this.session !== session) return;
+          try {
+            // Reconnection requires another explicit, authorized start.
+            if (message.error || message.goAway) return fail();
+            if (!session.ready) {
+              if (!message.setupComplete) return fail();
+              clearTimeout(session.timeout);
+              session.ready = true;
+              resolve();
+              return;
+            }
+            const content = message.serverContent;
+            if (content?.interrupted) return this.onInterrupt();
+            const parts = content?.modelTurn?.parts || [];
+            if (!Array.isArray(parts) || parts.length > 64) return fail();
+            for (const part of parts) {
+              if (this.session !== session) break;
+              const blob = part.inlineData;
+              if (!blob || blob.mimeType !== "audio/pcm;rate=24000") continue;
+              // At most one second of mono PCM per encoded part.
+              if (typeof blob.data !== "string" || blob.data.length > 64000) return fail();
+              const raw = atob(blob.data);
+              if (raw.length % 2) return fail();
+              if (raw.length) this.onAudio(Uint8Array.from(raw, c => c.charCodeAt(0)));
+            }
+          } catch {
+            fail();
+          }
+        }, fail);
+        if (this.session === session) transport.send({
+          setup: {
+            model: model.startsWith("models/") ? model : "models/" + model,
+            systemInstruction: { parts: [{
+              text: "You are BoardBuddy, an electronics teacher. Explain concepts only. Never give assembly or wiring instructions. Defer to the student's explicitly accepted Studio plan. Never claim completion, hardware verification or electrical safety.",
+            }] },
+            generationConfig: { responseModalities: ["AUDIO"] },
+          },
+        });
+      } catch {
+        fail();
+      }
+    });
+  }
+
+  sendAudio(bytes) {
+    const session = this.session;
+    // Drop rather than queue stale speech. Cap input at 100 ms per chunk.
+    if (!session?.ready || !(bytes instanceof Uint8Array) || !bytes.length ||
+        bytes.length % 2 || bytes.length > 3200 || session.transport.bufferedAmount >= 8192) return false;
+    try {
+      const audio = { mimeType: "audio/pcm;rate=16000", data: btoa(String.fromCharCode(...bytes)) };
+      session.transport.send({ realtimeInput: { audio } });
+      return true;
+    } catch {
+      this.stop();
+      this.onDisconnect();
+      return false;
+    }
+  }
+
+  stop() {
+    const session = this.session;
+    if (!session) return;
+    this.session = null;
+    clearTimeout(session.timeout);
+    if (!session.ready) session.reject(new Error("Live setup ended"));
+    try { session.transport.close(); } catch { /* Already detached. */ }
+  }
+}

@@ -12,6 +12,11 @@
   <script src="{{ url_for('static', filename='image-consent.js') }}" defer></script>
   <script src="{{ url_for('static', filename='circuit.js') }}" defer></script>
   <script src="{{ url_for('static', filename='monitor.js') }}" defer></script>
+  {% if config.LIVE_MOCK %}
+  <script src="{{ url_for('static', filename='live-audio.js') }}" defer></script>
+  <script src="{{ url_for('static', filename='live-engine.js') }}" defer></script>
+  <script src="{{ url_for('static', filename='live-session.js') }}" defer></script>
+  {% endif %}
 </head>
 <body data-image-provider="{{ 'gemini' if cloud_images else 'ollama' }}" class="studio">
   <div class="app-shell command-shell">
@@ -96,6 +101,19 @@
             <h2 class="panel-heading">BoardBuddy</h2>
             <span class="teacher-tag">Your electronics teacher</span>
           </div>
+          {% if config.LIVE_MOCK %}
+          <fieldset id="live-test">
+            <legend>Local voice test · Gemini Live off</legend>
+            <p>Up to two minutes. This browser discards audio. Optional camera testing counts frame updates without reading images.
+              No AI replies or cloud sharing. The phone relay runs separately.</p>
+            <label><input type="checkbox" id="live-mic" autocomplete="off"> Allow my microphone for this test</label>
+            <label><input type="checkbox" id="live-camera" autocomplete="off"> Count phone camera updates locally</label>
+            <button type="button" id="live-start" class="small-button" disabled>Start test</button>
+            <button type="button" id="live-stop" class="small-button" disabled>Stop test</button>
+            <p id="live-status" role="status">Disconnected · Microphone off · Camera off</p>
+            <output id="live-count" aria-live="off"></output>
+          </fieldset>
+          {% endif %}
           <div class="assistant-context-box" id="accepted-plan" hidden>
             <div class="context-top-line">
               <strong id="experiment-title"></strong>

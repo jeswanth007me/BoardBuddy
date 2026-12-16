@@ -41,6 +41,7 @@ app.config.update(
     IMAGE_PROVIDER=os.environ.get("BOARDBUDDY_AI_PROVIDER", "ollama").strip().lower(),
     SECRET_KEY=os.environ.get("BOARDBUDDY_SECRET_KEY"),
     BOARDBUDDY_PASSWORD=os.environ.get("BOARDBUDDY_PASSWORD"),
+    LIVE_MOCK=os.environ.get("BOARDBUDDY_LIVE_MOCK") == "1",
     SESSION_COOKIE_HTTPONLY=True,
     SESSION_COOKIE_SECURE=True,
     SESSION_COOKIE_SAMESITE="Lax",
@@ -1457,6 +1458,47 @@ def relay_latest_frame():
     response.headers["Content-Type"] = "image/jpeg"
     response.headers["X-Relay-Seq"] = str(seq)
     return response
+
+
+# This grant only authorizes a local simulation. Never mint a provider token here.
+LIVE_MOCK_SECONDS = 120
+
+
+@app.post("/api/live/session")
+@login_required
+def live_session():
+    if app.config.get("LIVE_MOCK") is not True:
+        return jsonify(error="Live simulation disabled."), 403
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify(error="Expected a session action."), 400
+
+    current = session.get("live_mock")
+    now = time.monotonic()
+    if data.get("action") == "start":
+        if (set(data) != {"action", "microphone", "camera"}
+                or data["microphone"] is not True or type(data["camera"]) is not bool):
+            return jsonify(error="Explicit media choices required."), 400
+        if current and current["expires"] > now:
+            return jsonify(error="A local test is already running."), 409
+        session["live_mock"] = {
+            "id": secrets.token_urlsafe(24), "expires": now + LIVE_MOCK_SECONDS,
+            "camera": data["camera"],
+        }
+        return jsonify(id=session["live_mock"]["id"], transport="mock",
+                       model="gemini-3.1-flash-live-preview", seconds=LIVE_MOCK_SECONDS,
+                       camera=data["camera"], microphone=True)
+
+    if set(data) != {"action", "id"} or data["action"] not in ("check", "stop", "remove_camera"):
+        return jsonify(error="Invalid session action."), 400
+    if not current or current["id"] != data["id"] or now >= current["expires"]:
+        return jsonify(error="Local test expired or stopped."), 403
+    if data["action"] == "stop":
+        session.pop("live_mock")
+        return jsonify(active=False)
+    if data["action"] == "remove_camera":
+        session["live_mock"] = {**current, "camera": False}
+    return jsonify(active=True, camera=session["live_mock"]["camera"])
 
 
 @app.get("/monitor")

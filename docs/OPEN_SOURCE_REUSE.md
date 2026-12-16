@@ -26,3 +26,19 @@ Reviewed Relay at [8fa8af47](https://github.com/faith-ogun/Relay/tree/8fa8af479a
 - `frontend/hooks/useLiveBridge.ts` informed the separation of connection state and conversation. Studio keeps the existing authenticated Flask relay and independent text chat.
 
 No external code, prompts, assets, voice transport or dependencies were incorporated or modified. The shared SVG renderer comes from BoardBuddy’s own dashboard. OpenAI Codex and the UX Architect, Rapid Prototyper and Code Reviewer subagents assisted with layout, implementation, accessibility review and tests.
+
+## Phase 3A.1
+
+Reviewed [Relay revision 8fa8af479a352459b7d4ca3ec88ff155aded060b](https://github.com/faith-ogun/Relay/tree/8fa8af479a352459b7d4ca3ec88ff155aded060b) by faith-ogun and Relay contributors. The project owner authorized small Apache-2.0 adaptations for this phase.
+
+- Adapted only [`playAudioChunk` in frontend/hooks/useLiveBridge.ts](https://github.com/faith-ogun/Relay/blob/8fa8af479a352459b7d4ca3ec88ff155aded060b/frontend/hooks/useLiveBridge.ts) into `LiveAudio.play` in `static/live-audio.js`. Retained the incremental Web Audio scheduling approach. BoardBuddy reads raw little-endian PCM bytes, shares an audio context, limits queued duration and source count, and cancels scheduled playback on interruption. The destination marks the modification. See [the full upstream Apache 2.0 license](licenses/Relay-Apache-2.0.txt). The hook carries no separate copyright header and the pinned tree contains no NOTICE file.
+- Inspected `backend/live-bridge/app/main.py`, `backend/live-bridge/app/ohmlet_live_agent/agent.py` and `backend/live-bridge/app/resilience.py` for transport lifecycle, teacher scope and failure handling. No backend source, prompts, credentials, UI or dependencies were imported.
+- OpenAI Codex with AI Engineer, Rapid Prototyper and Code Reviewer specialists assisted with the protocol, audio handling, integration, regression tests and review. Tests use mock transports and synthetic audio. No real inference was performed.
+
+### Offline validation boundary
+
+`BOARDBUDDY_LIVE_MOCK=1` exposes the authenticated Studio test after Flask starts. It defaults to off. This flag cannot enable Gemini. The two-minute simulation requires a fresh microphone opt-in and Start. Optional camera consent permits counting changes to the relay sequence number only. The simulation never reads pixels, grants single-image consent or controls the separate phone relay. Stop the phone camera on the phone.
+
+The browser sends only control metadata to Flask. The mock discards PCM and generates no AI reply. Tests inject audio and interruption messages. A disconnect requires a new explicit start. An unacknowledged session stop can block another test until the grant expires. Existing text chat and photo review remain separate.
+
+The protocol references Google's [Live API](https://ai.google.dev/api/live), [capabilities](https://ai.google.dev/gemini-api/docs/live-guide), [session management](https://ai.google.dev/gemini-api/docs/live-session) and [ephemeral token guide](https://ai.google.dev/gemini-api/docs/ephemeral-tokens). Before any real integration, check [age, audience and regional terms](https://ai.google.dev/gemini-api/terms), [pricing](https://ai.google.dev/gemini-api/docs/pricing) and [project limits](https://ai.google.dev/gemini-api/docs/rate-limits). Real connections, provider tokens and continuous camera sharing remain disabled and require separate review and approval.

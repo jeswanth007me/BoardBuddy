@@ -47,3 +47,9 @@
   .studio .camera-placeholder svg { display: none; }
   .studio .chat-msg { max-width: 100%; }
 }
+
+#live-test { min-width: 0; margin: 0 0 12px; padding: 12px; border: 1px solid var(--line); border-radius: 8px; }
+#live-test legend { font-weight: bold; }
+#live-test label { display: block; margin-bottom: 10px; }
+#live-test button:disabled { opacity: .55; cursor: default; }
+#live-status { font-weight: bold; margin-bottom: 0; }
