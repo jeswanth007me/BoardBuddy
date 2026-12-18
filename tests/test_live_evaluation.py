@@ -1,10 +1,12 @@
 """Offline authorization and isolation tests. All outbound calls are replaced."""
 
+import json
 import os
+import re
 import secrets
 import unittest
 from datetime import datetime
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import requests
 
@@ -28,12 +30,14 @@ class EvaluationTests(unittest.TestCase):
         self.key = secrets.token_urlsafe(32)
         self.enterContext(patch.dict(os.environ, {
             "BOARDBUDDY_EVALUATOR_PASSWORD": self.password, "GEMINI_API_KEY": self.key,
-            "BOARDBUDDY_LIVE_APPROVED": "1", "BOARDBUDDY_LIVE_REGION": "US",
+            "BOARDBUDDY_LIVE_NO_RESUME": "0", "BOARDBUDDY_LIVE_CHOICE": "primary", "BOARDBUDDY_LIVE_APPROVED": "1", "BOARDBUDDY_LIVE_REGION": "US",
             "BOARDBUDDY_LIVE_REVIEWED": "private-adult-professional-free-tier",
             "BOARDBUDDY_LIVE_ORIGIN": BASE, "BOARDBUDDY_LIVE_PRIMARY": live.PRIMARY,
             "BOARDBUDDY_LIVE_FALLBACK": live.FALLBACK,
         }))
-        self.enterContext(patch.dict(app.app.config, LIVE_EVALUATION=True, LIVE_MOCK=False, DEBUG=False))
+        self.events = []
+        self.enterContext(patch.dict(app.app.config, LIVE_EVALUATION=True, LIVE_MOCK=False, DEBUG=False,
+                                     LIVE_PREFLIGHT=False, LAB_DIAGNOSTICS=self.events.append))
         self.enterContext(patch.object(app, "EVALUATION", live.Evaluation()))
         self.enterContext(patch.object(app, "LOGIN_FAILURES", {}))
         self.enterContext(patch.object(app.app.session_interface, "sessions", {}))
@@ -112,11 +116,13 @@ class EvaluationTests(unittest.TestCase):
         self.assertEqual(setup["generationConfig"]["responseModalities"], ["AUDIO"])
         self.assertEqual(setup["sessionResumption"], {})
         self.assertIn("slidingWindow", setup["contextWindowCompression"])
+        self.assertEqual(setup["realtimeInputConfig"]["activityHandling"], "START_OF_ACTIVITY_INTERRUPTS")
         self.assertFalse(setup["realtimeInputConfig"]["automaticActivityDetection"]["disabled"])
         self.assertIn("Never claim completion", setup["systemInstruction"]["parts"][0]["text"])
         self.assertNotIn("auth_tokens/", repr(app.app.session_interface.sessions))
 
     def test_manual_fallback_only_and_session_isolation(self):
+        self.enterContext(patch.dict(os.environ, BOARDBUDDY_LIVE_CHOICE="fallback"))
         self.assertEqual(self.request(dict(START, choice="fallback")).json["model"], live.FALLBACK)
         other = self.student(True)
         self.assertFalse(self.request(CHECK, other).json["active"])
@@ -124,14 +130,32 @@ class EvaluationTests(unittest.TestCase):
         self.assertTrue(self.request(CHECK).json["active"])
         self.request(dict(CHECK, action="stop"))
         self.assertFalse(self.request(CHECK).json["active"])
-        self.assertEqual(self.request().status_code, 429)
+        self.assertEqual(self.request(dict(START, choice="fallback")).status_code, 429)
         self.post.assert_called_once()
+
+    def test_no_resume_grant(self):
+        with patch.dict(os.environ, BOARDBUDDY_LIVE_NO_RESUME="1"):
+            self.assertNotIn("sessionResumption", self.request().json["setup"])
+            self.assertNotIn("sessionResumption", self.post.call_args.kwargs["json"]["bidiGenerateContentSetup"])
+
+    def test_only_reviewed_choice_can_start(self):
+        for choice, other in (("primary", "fallback"), ("fallback", "primary")):
+            with patch.dict(os.environ, BOARDBUDDY_LIVE_CHOICE=choice):
+                page = self.client.get("/monitor", base_url=BASE)
+                self.assertIn(live.models()[choice], page.text)
+                self.assertNotIn(live.models()[other], page.text)
+                self.assertEqual(self.request(dict(START, choice=other)).status_code, 403)
+        self.post.assert_not_called()
 
     def test_expiration_and_logout(self):
         with patch.object(live.time, "monotonic", return_value=100):
             self.assertEqual(self.request().status_code, 200)
         with patch.object(live.time, "monotonic", return_value=221):
             self.assertFalse(self.request(CHECK).json["active"])
+            self.assertEqual(self.request().status_code, 429)
+            self.post.assert_called_once()
+            # A separately authorized process is required for the logout case.
+            self.enterContext(patch.object(app, "EVALUATION", live.Evaluation()))
             self.assertEqual(self.request().status_code, 200)
             self.client.post("/logout", base_url=BASE, headers=HEADERS)
             self.assertIsNone(app.EVALUATION.active)
@@ -151,3 +175,159 @@ class EvaluationTests(unittest.TestCase):
                 result = self.request()
                 self.assertEqual(result.status_code, 502)
                 self.assertNotIn(self.key, result.text)
+
+    def preflight(self):
+        app.app.config["LIVE_PREFLIGHT"] = True
+        for name in ("BOARDBUDDY_LIVE_APPROVED", "GEMINI_API_KEY"):
+            os.environ.pop(name, None)
+
+    def test_public_login_rotates_csrf_and_exercises_codespaces_rewrite(self):
+        self.preflight()
+        external = "https://sample-5081.app.github.dev"
+        os.environ.update(BOARDBUDDY_LIVE_ORIGIN=external, BOARDBUDDY_LIVE_CODESPACES="1",
+                          CODESPACE_NAME="sample")
+        base = "https://localhost:5081"
+        c = app.app.test_client()
+        login = c.get("/login", base_url=base)
+        csrf = re.search('name="csrf_token" value="([^"]+)"', login.text)[1]
+        result = c.post("/login", base_url=base, data=dict(password=self.password, csrf_token=csrf))
+        self.assertEqual(result.status_code, 302)
+        for flag in ("Secure", "HttpOnly", "SameSite=Lax"):
+            self.assertIn(flag, result.headers["Set-Cookie"])
+        page = c.get("/monitor", base_url=base)
+        self.assertIn("Run offline check", page.text)
+        self.assertNotIn("live-transport", page.text)
+        self.assertNotIn("live-audio", page.text)
+        self.assertIn("microphone=()", page.headers["Permissions-Policy"])
+        self.assertNotIn("wss:", page.headers["Content-Security-Policy"])
+        token = re.search('name="csrf-token" content="([^"]+)"', page.text)[1]
+        self.assertNotEqual(csrf, token)
+        headers = {"Origin": "http://localhost:5081", "X-CSRF-Token": token,
+                   "X-Forwarded-Proto": "https", "X-Forwarded-Host": external[8:],
+                   "Sec-Fetch-Site": "same-origin", "Referer": external + "/monitor"}
+
+        def send(peer="127.0.0.1", **changes):
+            return c.post(PATH, base_url=base, headers={**headers, **changes}, json=START,
+                          environ_overrides={"REMOTE_ADDR": peer})
+
+        self.assertEqual(send(**{"X-CSRF-Token": csrf}).json["error"], "csrf")
+        for field, value in (("Origin", "https://other.test"), ("Origin", "null"), ("Origin", ""),
+                             ("Referer", "https://other.test/monitor"), ("X-Forwarded-Proto", "http"),
+                             ("X-Forwarded-Host", external[8:] + ", other"), ("Sec-Fetch-Site", "cross-site"),
+                             ("peer", "192.0.2.1")):
+            with self.subTest(field=field):
+                self.assertEqual(send(**{field: value}).json["error"], "origin")
+        with patch.dict(os.environ, BOARDBUDDY_LIVE_CODESPACES="0"):
+            self.assertEqual(send().json["error"], "origin")
+        self.assertEqual(send().json, {"model": live.PRIMARY, "preflight": True})
+        self.assertFalse(app.EVALUATION.used)
+        self.assertFalse(app.EVALUATION.finished())
+        self.post.assert_not_called()
+        for secret in (token, csrf, self.password, START["attempt"], external):
+            self.assertNotIn(secret, str(self.events))
+
+    def test_failures_disarm_before_reservation_and_log_only_categories(self):
+        cases = [
+            ("authentication", 401, lambda: self.request(client=app.app.test_client())),
+            ("csrf", 400, lambda: self.request(headers={"X-CSRF-Token": self.key})),
+            ("origin", 403, lambda: self.request(headers={**HEADERS, "Origin": self.key})),
+            ("consent", 400, lambda: self.request(dict(START, camera=True))),
+            ("consent", 400, lambda: self.request(dict(START, action=self.key))),
+            ("configuration", 403, lambda: self.request()),
+        ]
+        for category, status, send in cases:
+            with self.subTest(category=category), patch.object(app, "EVALUATION", live.Evaluation()):
+                if category == "configuration":
+                    os.environ["BOARDBUDDY_LIVE_APPROVED"] = "0"
+                result = send()
+                self.assertEqual((result.status_code, result.json["error"]), (status, category))
+                event = json.loads(self.events[-1])
+                self.assertEqual((event["status"], event["category"]), (status, category))
+                self.assertFalse(event["reserved"] or event["provider_attempted"])
+                self.assertTrue(app.EVALUATION.finished())
+                self.assertFalse(app.EVALUATION.reserve("other", "other"))
+        self.assertNotIn(self.key, repr(self.events))
+        self.post.assert_not_called()
+
+    def test_server_cleanup_on_rejection_provider_failure_and_success(self):
+        for mode in ("csrf", "provider", "stop", "timeout"):
+            with self.subTest(mode=mode), patch.dict(os.environ), patch.object(app, "EVALUATION", live.Evaluation()):
+                self.client = self.student(True)
+                server = Mock()
+                self.post.reset_mock()
+                self.post.return_value.status_code = 403 if mode == "provider" else 200
+
+                def handle():
+                    self.assertLessEqual(server.handle_request.call_count, 2)
+                    if server.handle_request.call_count == 2:
+                        if mode == "timeout":
+                            app.EVALUATION.until = 0
+                        else:
+                            self.request(dict(CHECK, action="stop"))
+                        return
+                    self.request(headers={} if mode == "csrf" else HEADERS)
+                    if mode == "provider":
+                        event = json.loads(self.events[-1])
+                        self.assertEqual((event["status"], event["category"], event["provider_status"]),
+                                         (502, "provider_auth", 403))
+
+                server.handle_request.side_effect = handle
+                app.serve_evaluation(server)
+                self.assertEqual(server.handle_request.call_count, 2 if mode in ("stop", "timeout") else 1)
+                self.assertEqual(self.post.call_count, int(mode != "csrf"))
+                server.server_close.assert_called_once()
+                self.assertIsNone(app.EVALUATION.active)
+                self.assertTrue(app.EVALUATION.finished())
+                self.assertFalse(app.app.session_interface.sessions)
+                self.assertNotIn("BOARDBUDDY_LIVE_APPROVED", os.environ)
+                self.assertNotIn("GEMINI_API_KEY", os.environ)
+
+    def test_untrusted_json_is_checked_after_authentication(self):
+        self.preflight()
+        data = "[" * 1500 + "]" * 1500
+        for client, headers, status in ((app.app.test_client(), HEADERS, 401),
+                                        (self.client, {}, 400), (self.client, HEADERS, 400)):
+            result = client.post(PATH, base_url=BASE, headers=headers, data=data, content_type="application/json")
+            self.assertEqual(result.status_code, status)
+        self.assertEqual(self.request(dict(START, extra="x" * 4096)).status_code, 413)
+        self.assertEqual([json.loads(event)["category"] for event in self.events],
+                         ["authentication", "csrf", "consent", "payload_size"])
+        self.post.assert_not_called()
+
+    def test_browser_route_diagnostics_do_not_authorize_other_hosts(self):
+        self.preflight()
+        external = "https://sample-5081.app.github.dev"
+        os.environ.update(BOARDBUDDY_LIVE_ORIGIN=external, BOARDBUDDY_LIVE_CODESPACES="1",
+                          CODESPACE_NAME="sample")
+        page = self.client.get("/monitor", base_url=BASE)
+        self.assertIn('href="' + external + '/monitor"', page.text)
+        headers = {**HEADERS, "Origin": "http://127.0.0.1:5081",
+                   "Referer": "http://127.0.0.1:5081/monitor", "Sec-Fetch-Site": "same-origin",
+                   "X-BoardBuddy-Page": "external"}
+        self.assertEqual(self.request(headers=headers).status_code, 403)
+        event = json.loads(self.events[-1])
+        self.assertEqual(event["origin"], "ipv4_loopback")
+        for flag in ("referrer_matches_origin", "same_origin", "local_peer", "browser_external"):
+            self.assertTrue(event[flag])
+        for flag in ("forwarded_host_present", "forwarded_proto_present", "local_host",
+                     "rewritten_origin", "referrer", "forwarded_host", "forwarded_https"):
+            self.assertFalse(event[flag])
+        headers.update({"X-Forwarded-Host": self.key, "X-Forwarded-Proto": "http",
+                        "X-BoardBuddy-Page": self.key, "Referer": external + "/monitor?" + self.key})
+        self.assertEqual(self.request(headers=headers).status_code, 403)
+        event = json.loads(self.events[-1])
+        self.assertTrue(event["forwarded_http"] and event["forwarded_host_present"])
+        self.assertTrue(event["referrer_external"])
+        self.assertFalse(event["browser_page_known"])
+        for secret in (self.key, external, headers["Origin"], "cookie", START["attempt"]):
+            self.assertNotIn(secret, str(self.events))
+        self.post.assert_not_called()
+
+    def test_authenticated_stop_retains_only_bounded_metrics(self):
+        self.assertEqual(self.request().status_code, 200)
+        metrics = dict(setup=320, estimatedReply=580, tracksEnded=True, end="stop",
+                       scheduled=42, dropped=-1, estimatedBarge=self.key, extra=self.key)
+        self.request(dict(CHECK, action="stop"), headers={**HEADERS, "X-Lab-Metrics": json.dumps(metrics)})
+        self.assertEqual(json.loads(self.events[-1])["metrics"],
+                         dict(setup=320, estimatedReply=580, tracksEnded=True, end="stop", scheduled=42))
+        self.assertNotIn(self.key, str(self.events))

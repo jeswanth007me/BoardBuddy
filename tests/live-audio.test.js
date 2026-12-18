@@ -104,3 +104,34 @@ test("processor failure closes mic and context, suppressing late messages", asyn
   assert.equal(failures, 1);
   assert.ok(track.stopped && context.closed);
 });
+
+test("microphone loss cancels queued playback and isolates a restarted worklet", async () => {
+  const { audio, track } = setup();
+  let failures = 0, chunks = 0;
+  const start = () => audio.start(() => chunks++, () => failures++);
+  await start();
+  const { node, context } = audio;
+  const message = { data: new ArrayBuffer(640) };
+  const replies = [];
+  node.port.postMessage = value => replies.push(value);
+  node.port.onmessage(message);
+  assert.deepEqual(replies, ["ack"]);
+  assert.ok(audio.play(new Uint8Array(4800)));
+  assert.ok(audio.play(new Uint8Array(4800)));
+  const [finished, queued] = audio.sources;
+  finished.onended();
+  assert.equal(audio.sources.size, 1);
+  track.onended();
+  assert.ok(track.stopped && context.closed && queued.stopped);
+  assert.equal(audio.sources.size, 0);
+  assert.equal(audio.nextTime, 0);
+  await start();
+  node.port.onmessage(message);
+  node.onprocessorerror();
+  assert.deepEqual(replies, ["ack"]);
+  assert.equal(failures, 1);
+  assert.equal(chunks, 1);
+  audio.node.port.onmessage(message);
+  assert.equal(chunks, 2);
+  audio.stop();
+});

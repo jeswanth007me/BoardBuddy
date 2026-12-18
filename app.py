@@ -42,6 +42,7 @@ app.config.update(
     SECRET_KEY=os.environ.get("BOARDBUDDY_SECRET_KEY"),
     BOARDBUDDY_PASSWORD=os.environ.get("BOARDBUDDY_PASSWORD"),
     LIVE_EVALUATION=os.getenv("BOARDBUDDY_LIVE_EVALUATION") == "1",
+    LIVE_PREFLIGHT=os.getenv("BOARDBUDDY_LIVE_PREFLIGHT") == "1",
     LIVE_MOCK=os.environ.get("BOARDBUDDY_LIVE_MOCK") == "1",
     SESSION_COOKIE_HTTPONLY=True,
     SESSION_COOKIE_SECURE=True,
@@ -235,18 +236,108 @@ def inject_csrf_token():
     }
 
 
+def lab_error(category, status):
+    request.environ["boardbuddy.category"] = category
+    return jsonify(error=category), status
+
+
+def lab_route_details(environ, expected):
+    """Classify the route without retaining any header values or URL components."""
+    def route(value):
+        if not value:
+            return "missing"
+        if value == "null":
+            return "opaque"
+        if value == expected:
+            return "external"
+        if value == "http://localhost:5081":
+            return "loopback"
+        if value == "http://127.0.0.1:5081":
+            return "ipv4_loopback"
+        if re.fullmatch(r"https?://(?:localhost|127[.]0[.]0[.]1|\[::1\])(?::[0-9]+)?", value):
+            return "other_loopback"
+        if re.fullmatch(r"https://[a-z0-9-]+[.]app[.]github[.]dev", value):
+            return "other_codespace"
+        return "other"
+
+    origin = environ.get("HTTP_ORIGIN", "")
+    ref = environ.get("HTTP_REFERER", "")
+    host = environ.get("HTTP_HOST", "")
+    return dict(
+        origin=route(origin),
+        host=route("http://" + host) if host else "missing",
+        external_host=host == expected[8:],
+        forwarded_host_present=bool(environ.get("HTTP_X_FORWARDED_HOST")),
+        forwarded_proto_present=bool(environ.get("HTTP_X_FORWARDED_PROTO")),
+        forwarded_http=environ.get("HTTP_X_FORWARDED_PROTO") == "http",
+        referrer_present=bool(ref),
+        referrer_external=ref.startswith(expected + "/"),
+        referrer_matches_origin=bool(origin) and ref == origin + "/monitor",
+        browser_page_known=environ.get("HTTP_X_BOARDBUDDY_PAGE") in ("external", "different"),
+        browser_external=environ.get("HTTP_X_BOARDBUDDY_PAGE") == "external",
+    )
+
+
+def lab_diagnostics(application):
+    """Record final status after session handling. Never copy request values to the sink."""
+    @wraps(application)
+    def dispatch(environ, start_response):
+        if environ.get("PATH_INFO") != "/api/live/evaluation" or environ["REQUEST_METHOD"] != "POST":
+            return application(environ, start_response)
+
+        def finish(status, headers, exc_info=None):
+            code = int(status.split()[0])
+            action = environ.get("boardbuddy.action", "unverified")
+            category = environ.get("boardbuddy.category", "internal")
+            if code == 409:
+                category = "session_changed"
+            elif code == 413:
+                category = "payload_size"
+            if (app.config["LIVE_EVALUATION"] and not app.config["LIVE_PREFLIGHT"]
+                    and action in ("start", "unverified") and code >= 400):
+                EVALUATION.disarm(force=environ.get("boardbuddy.reserved", False))
+            expected = os.getenv("BOARDBUDDY_LIVE_ORIGIN", "")
+            event = dict(action=action, status=code, category=category,
+                         preflight=app.config["LIVE_PREFLIGHT"],
+                         **lab_route_details(environ, expected),
+                         **environ.get("boardbuddy.checks", {}),
+                         reserved=environ.get("boardbuddy.reserved", False),
+                         provider_attempted=environ.get("boardbuddy.provider", False),
+                         provider_status=environ.get("boardbuddy.provider_status"))
+            if "boardbuddy.metrics" in environ:
+                event["metrics"] = environ["boardbuddy.metrics"]
+            sink = app.config.get("LAB_DIAGNOSTICS")
+            if sink:
+                sink(json.dumps(event))
+            else:
+                print(json.dumps(event), flush=True)
+            return start_response(status, headers, exc_info)
+        return application(environ, finish)
+    return dispatch
+
+
+app.wsgi_app = lab_diagnostics(app.wsgi_app)
+
+
 @app.before_request
 def enforce_csrf():
     if request.method not in {"POST", "PUT", "PATCH", "DELETE"}:
         return None
+    lab = request.endpoint == "live_evaluation"
     if request.endpoint != "login" and not request_is_authenticated():
+        if lab:
+            return lab_error("authentication", 401)
         if request.path.startswith("/api/"):
             return jsonify({"error": "Authentication required."}), 401
         return redirect(url_for("login", next=request.path))
     expected = session.get("csrf_token")
-    supplied = request.headers.get("X-CSRF-Token") or request.form.get("csrf_token")
-    if expected and supplied and hmac.compare_digest(expected, supplied):
+    supplied = request.headers.get("X-CSRF-Token")
+    if not lab and not supplied:
+        supplied = request.form.get("csrf_token")
+    if expected and supplied and supplied.isascii() and hmac.compare_digest(expected, supplied):
         return None
+    if lab:
+        return lab_error("csrf", 400)
     if request.path.startswith("/api/"):
         return jsonify({"error": "Invalid or missing CSRF token."}), 400
     abort(400, description="Invalid or missing CSRF token.")
@@ -263,12 +354,16 @@ def isolate_evaluation():
     if request.endpoint in {"static", "logout"}:
         return
     if not live.configured(app.config):
+        if request.endpoint == "live_evaluation":
+            return lab_error("configuration", 403)
         abort(403)
     if request.endpoint == "index":
         return redirect(url_for("monitor"))
     if request.endpoint not in {"login", "monitor", "live_evaluation"}:
         abort(403)
     if request_is_authenticated() and session.get("evaluator") is not True:
+        if request.endpoint == "live_evaluation":
+            return lab_error("authentication", 403)
         abort(403)
 
 
@@ -279,6 +374,11 @@ def add_security_headers(response):
         response.headers["Content-Security-Policy"] = (
             "default-src 'self'; connect-src 'self' wss://generativelanguage.googleapis.com; "
             "frame-ancestors 'none'; form-action 'self'; object-src 'none'; base-uri 'none'")
+        if app.config["LIVE_PREFLIGHT"]:
+            response.headers["Permissions-Policy"] = "camera=(), microphone=(), display-capture=()"
+            response.headers["Content-Security-Policy"] = (
+                "default-src 'self'; connect-src 'self'; media-src 'none'; worker-src 'none'; "
+                "frame-ancestors 'none'; form-action 'self'; object-src 'none'; base-uri 'none'")
     response.headers.setdefault("X-Content-Type-Options", "nosniff")
     response.headers.setdefault("Referrer-Policy", "same-origin")
     if request.endpoint != "static":
@@ -1533,20 +1633,85 @@ def live_session():
     return jsonify(active=True, camera=session["live_mock"]["camera"])
 
 
+def codespaces_origin():
+    name = os.getenv("CODESPACE_NAME", "")
+    if os.getenv("BOARDBUDDY_LIVE_CODESPACES") != "1" or not re.fullmatch("[a-z0-9-]+", name):
+        return None
+    target = f"https://{name}-5081.app.github.dev"
+    return target if target == os.getenv("BOARDBUDDY_LIVE_ORIGIN") else None
+
+
+def lab_metrics():
+    raw = request.headers.get("X-Lab-Metrics", "")
+    if not raw or len(raw) > 512:
+        return {}
+    try:
+        values = json.loads(raw)
+    except ValueError:
+        return {}
+    if not isinstance(values, dict):
+        return {}
+    clean = {}
+    for key in ("setup", "firstAudio", "interruption", "estimatedReply", "estimatedBarge", "scheduled", "dropped"):
+        if type(values.get(key)) is int and 0 <= values[key] <= 120000:
+            clean[key] = values[key]
+    for key in ("micStarted", "tracksEnded", "cleanupRequested"):
+        if type(values.get(key)) is bool:
+            clean[key] = values[key]
+    if values.get("end") in ("stop", "expired", "audio", "quota", "auth", "connection"):
+        clean["end"] = values["end"]
+    return clean
+
+
+def evaluation_origin_matches():
+    expected = os.environ["BOARDBUDDY_LIVE_ORIGIN"]
+    origin = request.headers.get("Origin")
+    if os.getenv("BOARDBUDDY_LIVE_CODESPACES") != "1":
+        return origin == expected
+
+    # Evaluate every condition, including those after the first failure. Only
+    # these booleans drive admission. Diagnostic labels are never trusted.
+    checks = dict(
+        configured_host=codespaces_origin() == expected,
+        local_peer=request.remote_addr == "127.0.0.1",
+        local_host=request.host == "localhost:5081",
+        rewritten_origin=origin == "http://localhost:5081",
+        forwarded_host=request.headers.get("X-Forwarded-Host") == expected[8:],
+        forwarded_https=request.headers.get("X-Forwarded-Proto") == "https",
+        same_origin=request.headers.get("Sec-Fetch-Site") == "same-origin",
+        referrer=request.headers.get("Referer") == expected + "/monitor",
+    )
+    request.environ["boardbuddy.checks"] = checks
+    return all(checks.values())
+
+
 @app.post("/api/live/evaluation")
 @login_required
 def live_evaluation():
-    if (not live.configured(app.config) or session.get("evaluator") is not True
-            or request.headers.get("Origin") != os.getenv("BOARDBUDDY_LIVE_ORIGIN")):
-        return jsonify(error="Evaluation unavailable."), 403
-    data = request.get_json(silent=True)
+    if not live.configured(app.config):
+        return lab_error("configuration", 403)
+    if session.get("evaluator") is not True:
+        return lab_error("authentication", 403)
+    if not evaluation_origin_matches():
+        return lab_error("origin", 403)
+    if request.content_length is not None and request.content_length > 4096:
+        return lab_error("payload_size", 413)
+    try:
+        data = request.get_json(silent=True)
+    except RecursionError:
+        return lab_error("consent", 400)
     if not isinstance(data, dict):
-        return jsonify(error="Invalid request."), 400
+        return lab_error("consent", 400)
     action = data.get("action")
+    if action in ("start", "stop", "check"):
+        request.environ["boardbuddy.action"] = action
     if action in ("stop", "check"):
         if set(data) != {"action", "id"} or not isinstance(data["id"], str):
-            return jsonify(error="Invalid request."), 400
+            return lab_error("consent", 400)
+        request.environ["boardbuddy.category"] = action
         if action == "stop":
+            if EVALUATION.valid(session.sid, data["id"]):
+                request.environ["boardbuddy.metrics"] = lab_metrics()
             EVALUATION.stop(session.sid, data["id"])
             return jsonify(active=False)
         return jsonify(active=EVALUATION.valid(session.sid, data["id"]))
@@ -1556,22 +1721,32 @@ def live_evaluation():
             or data["camera"] is not False or data["microphone"] is not True or data["eligible"] is not True
             or not isinstance(data["attempt"], str)
             or not re.fullmatch(r"[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}", data["attempt"])):
-        return jsonify(error="Explicit evaluation consent required."), 400
+        return lab_error("consent", 400)
+    if data["choice"] != live.approved_choice():
+        return lab_error("model", 403)
     attempt = data["attempt"]
     model = live.models()[data["choice"]]
+    if app.config["LIVE_PREFLIGHT"]:
+        request.environ["boardbuddy.category"] = "preflight"
+        return jsonify(preflight=True, model=model)
     setup = live.setup_for(model)
     if not EVALUATION.reserve(session.sid, attempt):
-        return jsonify(error="Evaluation busy or rate limited."), 429
+        return lab_error("reservation", 429)
+    request.environ["boardbuddy.reserved"] = True
+    request.environ["boardbuddy.provider"] = True
     try:
         token = live.issue(setup)
+        request.environ["boardbuddy.provider_status"] = 200
     except live.GrantError as error:
         code = error.args[0]
         EVALUATION.stop(session.sid, attempt)
-        return jsonify(error="Provider authorization unavailable."), code
+        request.environ["boardbuddy.provider_status"] = error.provider_status
+        return lab_error(error.category, code)
     if (not EVALUATION.valid(session.sid, attempt) or not live.configured(app.config)
             or app.session_interface.sessions.get(session.sid) is not session.original_record):
         EVALUATION.stop(session.sid, attempt)
-        return jsonify(error="Authorization ended."), 403
+        return lab_error("session_changed", 403)
+    request.environ["boardbuddy.category"] = "authorized"
     return jsonify(id=attempt, transport="gemini", token=token, setup=setup,
                    seconds=live.SECONDS, model=model)
 
@@ -1580,7 +1755,10 @@ def live_evaluation():
 @login_required
 def monitor():
     if app.config["LIVE_EVALUATION"]:
-        return render_template("live_lab.html", live_models=live.models())
+        return render_template("live_lab.html", preflight=app.config["LIVE_PREFLIGHT"],
+                               lab_origin=codespaces_origin(),
+                               live_models=live.models(), choice=live.approved_choice(),
+                               allow_resume=os.getenv("BOARDBUDDY_LIVE_NO_RESUME") != "1")
     return render_template("monitor.html")
 
 
@@ -1589,5 +1767,36 @@ def request_too_large(_error):
     return jsonify({"error": "The upload is too large. Images must be 8 MiB or smaller."}), 413
 
 
+def serve_evaluation(server):
+    """Dedicated single-process lab. Only an offline preflight is reusable."""
+    deadline = time.monotonic() + 1800
+    server.timeout = 0.25
+    try:
+        while not EVALUATION.finished():
+            if not EVALUATION.used and time.monotonic() >= deadline:
+                break
+            server.handle_request()
+    finally:
+        EVALUATION.disarm(force=True)
+        server.server_close()
+        app.session_interface.sessions.clear()
+        for key in ("BOARDBUDDY_LIVE_APPROVED", "BOARDBUDDY_EVALUATOR_PASSWORD", "GEMINI_API_KEY"):
+            os.environ.pop(key, None)
+
+
 if __name__ == "__main__":
-    app.run(debug=False, **server_settings())
+    if app.config["LIVE_EVALUATION"]:
+        from werkzeug.serving import WSGIRequestHandler, make_server
+
+        class LabHandler(WSGIRequestHandler):
+            timeout = 1
+
+            def log(self, *args, **kwargs):
+                # Never log request lines, headers or raw network errors.
+                pass
+
+        if not live.configured(app.config):
+            raise RuntimeError("Invalid evaluation configuration.")
+        serve_evaluation(make_server(app=app, request_handler=LabHandler, **server_settings()))
+    else:
+        app.run(debug=False, **server_settings())

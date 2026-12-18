@@ -2,6 +2,43 @@
 
 The default application and the offline mock cannot provision Live credentials. The real evaluation requires a separate private HTTPS deployment with a single Flask process and a dedicated evaluator password. Its only application pages are login and the audio lab at `/monitor`. It does not serve the student workspace, image consent, relay or camera endpoints.
 
+## Credential-free browser preflight
+
+Use the isolated process with `BOARDBUDDY_LIVE_EVALUATION=1`, `BOARDBUDDY_LIVE_PREFLIGHT=1`, and no mock, approval or Gemini key. The key and approval variables must be absent, including empty values. Supply a dedicated evaluator password, fresh server secrets, region, origin and the private forwarding settings below. Never reuse the preflight password for a cloud session.
+
+Open the private HTTPS origin at exactly `/monitor` in a top-level browser tab. Sign in, check the professional evaluation and simulated consent boxes and choose **Run offline check**. A pass validates the same Start request through the model check and returns before reservation. No audio or transport scripts load. Browser permissions deny microphone, camera and display capture. The offline process can repeat this check without granting cloud access.
+
+The dedicated server emits one sanitized JSON event per evaluation POST, including failed requests. It reports HTTP status, fixed category, proxy comparison flags, fixed route classifications, reservation, provider attempt and numeric upstream status when available. Do not collect console network traces, raw headers, passwords, grant contents or audio. An absent event cannot diagnose a request rejected before Flask.
+
+## Phase 3A.3 browser acceptance, 2026-12-18
+
+On the evaluator’s JioFiber connection, Chrome reported `DNS_PROBE_FINISHED_NXDOMAIN` for the private HTTPS link. GitHub listed the port as private, and the hostname resolved from the Codespace. The evaluator changed Chrome’s **Settings → Privacy and security → Security → Use secure DNS** provider to **Cloudflare**, reopened the private HTTPS `/monitor` page and completed the offline check. This is an observed workaround on that connection. The specific resolver responsible was not independently identified. No application DNS, proxy trust or port visibility change was required.
+
+At 15:09 UTC the sanitized browser event recorded HTTP 200, category `preflight`, all eight Codespaces checks true, `reserved=false`, `provider_attempted=false` and no provider status. The browser used the external page. Flask received the expected rewritten loopback Host and Origin alongside the external referrer. Authentication, evaluator role, CSRF, simulated consent, camera exclusion and model selection passed. This check grants no permission to use a microphone or contact Gemini.
+
+For a repeat DNS failure, compare the address with the private port’s GitHub browse URL. Open that exact HTTPS origin plus `/monitor` in a separate tab. A desktop localhost link can take a different route and fail the origin checks. Keep the port private and retain the existing checks.
+
+## Phase 3A.4 verified audio exchange, 2026-12-18
+
+One private, adult-only engineering evaluation in India used `gemini-4-live` on the confirmed free-tier project. The approved limit was one issuance attempt and one audio-only conversation of up to 120 seconds. Camera sharing, fallback and reconnection were disabled. Flask authorized Start, and the single provider token request returned HTTP 200. The browser sent microphone PCM and received AI reply audio. No provider or quota errors were recorded.
+
+| Observation | Result | Interpretation |
+| --- | --- | --- |
+| Connection setup | 2,278 ms | WebSocket start to setup acknowledgement |
+| First microphone PCM to first reply audio | 4,313 ms | Includes the evaluator’s speech and silence |
+| Estimated speech end to first scheduled reply | 209 ms | Activity threshold and output latency estimate. Actual audible latency was not measured. |
+| Session checks | 5 successful | Roughly 15–18 seconds suggested by the three-second check interval. Exact conversation duration was not recorded. |
+
+Stop returned HTTP 200 with `end=stop`. The browser reported that capture started, cleanup was requested and all microphone tracks ended. Several local actions can trigger Stop, so the exact trigger is unknown. The server recorded `disabled`, exited with code 0 and closed the listener. The temporary password was absent. The lab retained no recording or transcript. This checkpoint contains only summarized results.
+
+### Open issues
+
+- The browser scheduled 34 audio chunks and dropped 3 of 37 (8.1% by chunk count). The cause, duration of lost audio and audible impact remain unknown. Playback quality needs listening confirmation.
+- No interruption or barge-in timing was recorded. Responsiveness remains unverified.
+- Context retention remains unverified. There was no evaluator confirmation of the recall result.
+
+This authorization is spent. Any future live attempt requires fresh approval, a new isolated process and separate microphone consent.
+
 ## Approval checklist
 
 1. Obtain specific permission for real token issuance and a single cloud voice evaluation. Keep the existing offline preview separate. Use a private access list and a trusted browser and machine.
@@ -21,11 +58,25 @@ The default application and the offline mock cannot provision Live credentials. 
 | `GEMINI_API_KEY` | Server-only secret for the verified project |
 | `BOARDBUDDY_SECRET_KEY`, `BOARDBUDDY_PASSWORD` | Existing Flask security requirements still apply |
 | `BOARDBUDDY_LIVE_PRIMARY`, `BOARDBUDDY_LIVE_FALLBACK` | Defaults are `gemini-4-live` and `gemini-3.1-flash-live-preview`. Either slot can instead use `gemini-3.8-live` after separate review. The slots must differ. |
+| `BOARDBUDDY_LIVE_CHOICE` | Leave unset for primary. Set to `fallback` only in a separately authorized process after a fresh eligibility check. |
+| `BOARDBUDDY_HOST`, `BOARDBUDDY_PORT` | For Codespaces use `127.0.0.1` and `5081`. Keep forwarding private and use the external HTTPS URL. |
+
+## Codespaces handoff
+
+Use `BOARDBUDDY_LIVE_CODESPACES=1` only in this private loopback deployment and preserve `CODESPACE_NAME`. Set the exact origin to `https://<codespace-name>-5081.app.github.dev`. The tunnel rewrites a matching Origin to `http://localhost:5081`. The opt-in check requires that value alongside the loopback peer and host, matching external forwarded host, HTTPS protocol, same-origin fetch metadata and exact external /monitor referrer. These headers never change Flask’s global proxy trust. Other deployments require an exact external Origin. A browser stripping the referrer will fail closed.
+
+After separate authorization, stop the offline process, unset the preflight flag, verify port 5081 is Private in Ports and supply the table settings privately. Use the forwarded origin without /monitor. Check both the actual browser location and server region again. Run `/tmp/boardbuddy-venv/bin/python app.py` in a single terminal with debug and reloading off. Open the forwarded URL plus /monitor in a separate browser tab. Keep it visible and use headphones in a quiet room.
 
 ## First conversation
 
 Sign in with the evaluator password. Confirm the camera is off and the primary model is selected. Read both disclosures and opt in explicitly. Start requests a restricted provider grant before the browser microphone prompt. Ask a short conceptual electronics question, interrupt playback, then press Stop. Check that microphone capture ends and no reconnect follows. Stop on a quota or authorization error. A manual fallback requires a new explicit authorization. End the private process and remove activation settings after testing.
 
-The application requests a single-use ephemeral credential with a 30-second start window and 120-second expiry, constrained to the selected setup. Only microphone PCM enters the audio transport. The browser keeps the token and resumption handle in memory. Stop closes capture, playback and the socket locally. Flask cannot remotely revoke a credential already delivered to the browser, enforce input modality on a modified client or guarantee immediate remote logout. The single-process slot stays reserved for two minutes even after Stop. Do not restart the process to bypass the reservation. A trusted evaluator and restricted deployment are essential.
+The application requests a single-use ephemeral credential with a 30-second start window and 120-second expiry, constrained to the selected setup. Only microphone PCM enters the audio transport. The browser keeps the token and resumption handle in memory. Stop closes capture, playback and the socket locally. Flask cannot remotely revoke a credential already delivered to the browser, enforce input modality on a modified client or guarantee immediate remote logout. The dedicated app.py server closes after a failed Start, Stop, logout of an active evaluator, expiry or 30 minutes without a start. Even a rejection before reservation disarms an unused real process. Wait at least two minutes from the attempt and obtain fresh authorization before launching another evaluation. Process restarts reset this in-memory guard. A trusted evaluator and restricted deployment are essential.
 
 The UI measures socket start to setup acknowledgement, first sent PCM to first inbound audio (including speech and silence), and local interruption processing. These timings do not measure end-of-utterance latency or audible speaker cutoff. One same-model resumption may follow a GoAway or abnormal disconnect if a valid handle exists. Audio during recovery is dropped. No automatic model switch occurs.
+
+## Single conversation without reconnection
+
+Set `BOARDBUDDY_LIVE_NO_RESUME=1` and leave the approved choice at primary for the single Gemini 4 Live evaluation. Omitting session resumption from both the grant and client setup prevents the transport from retrying even if it receives a handle. The browser sends numeric timing measurements and fixed cleanup status fields in the authenticated Stop request. The interface displays these measurements locally. Missing measurements mean unobserved events. A local cleanup request cannot establish remote termination.
+
+The optional Stop summary includes only bounded numeric metrics, fixed end categories and cleanup flags. Estimated reply timing uses the last above-threshold microphone frame before the first above-threshold scheduled reply, plus queued and reported output latency. Estimated barge-in measures detected microphone activity during playback to local cancellation. Noise, echo, pauses and output hardware affect these estimates. Scheduled and dropped chunks do not establish audible quality. Verify sound and recall by listening. No samples or transcripts are saved by the lab.

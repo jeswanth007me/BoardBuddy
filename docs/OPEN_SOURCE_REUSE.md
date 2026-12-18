@@ -52,3 +52,23 @@ OpenAI Codex and the AI Engineer, Minimal Change Engineer and Code Reviewer spec
 ## Shared Codex and Claude Code workflow
 
 The [Agency Agents reference](https://github.com/msitarzewski/agency-agents/tree/dca2ec4dfad654e7e0b355786aa79566ecdeb7d1) (MIT, 2025 AgentLand Contributors) remains pinned to the Phase 2A revision. OpenAI Codex used BoardBuddy’s existing role briefs and project history to write five original Claude Code specialist definitions. No upstream prompts, scripts or configuration files were copied or installed. Claude Code was not launched.
+
+## Private voice evaluation review, 2026-12-18
+
+OpenAI Codex, AI Engineer and Code Reviewer reviewed the existing implementation, tightened per-process approval and added offline regressions. Consulted Google’s [terms effective March 23, 2026](https://ai.google.dev/gemini-api/terms), [regions](https://ai.google.dev/gemini-api/docs/available-regions), [Gemini 4 Live](https://ai.google.dev/gemini-api/docs/models/gemini-4-live), [3.1 preview](https://ai.google.dev/gemini-api/docs/models/gemini-3.1-flash-live-preview) and [v1beta ephemeral tokens](https://ai.google.dev/gemini-api/docs/ephemeral-tokens) as read on the review date. Reference only. No external code, licensed assets or samples incorporated.
+
+Codex added an operator-controlled no-resumption setting, sanitized Stop diagnostics and offline regression checks for the single-conversation evaluation. No additional external code was used.
+
+## Phase 3A.3 private authorization preflight, 2026-12-18
+
+Codex, AI Engineer and Code Reviewer assisted with private proxy experiments, isolated preflight, diagnostics, shutdown and tests. Consulted GitHub’s [Codespaces port forwarding documentation](https://docs.github.com/en/codespaces/developing-in-a-codespace/forwarding-ports-in-your-codespace) as accessed on the review date for private HTTPS client authentication. Header handling was measured on the private Codespace. No external source code or assets were adapted, so no additional licenses or notices apply.
+
+Codex compared the browser and private tunnel diagnostics and added fixed route classifications, a private lab link and regression tests. No external code or assets were used.
+
+Codex documented the evaluator’s JioFiber DNS observation, Chrome Secure DNS workaround and successful offline browser preflight from sanitized local diagnostics. No external code, assets or dependencies were added.
+
+Codex added transient activity timing estimates and allowlisted Stop metrics with mocked tests. No external code or assets were added.
+
+## Phase 3A.4 checkpoint, 2026-12-18
+
+Codex verified the measurement summary against the private evaluation’s sanitized events and documented shutdown and open issues. No provider responses, recordings, credentials, external code or assets were incorporated in the checkpoint.

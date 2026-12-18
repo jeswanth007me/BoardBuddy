@@ -81,3 +81,38 @@ class LiveTests(unittest.TestCase):
             self.assertEqual(self.post(check).status_code, 403)
         self.client.post("/logout", base_url=BASE, headers=HEADERS)
         self.assertEqual(self.post(check).status_code, 401)
+
+
+class EvaluationProviderTests(unittest.TestCase):
+    def test_preflight_requires_isolation_and_absent_credentials(self):
+        config = {"LIVE_EVALUATION": True, "LIVE_PREFLIGHT": True}
+        with patch.dict(os.environ, clear=True, BOARDBUDDY_LIVE_REGION="IN",
+                        BOARDBUDDY_LIVE_ORIGIN=BASE,
+                        BOARDBUDDY_EVALUATOR_PASSWORD=secrets.token_urlsafe(32)):
+            self.assertTrue(app.live.configured(config))
+            for invalid in (dict(LIVE_EVALUATION=False), dict(DEBUG=True),
+                            dict(LIVE_MOCK=True), dict(LIVE_PREFLIGHT=False)):
+                self.assertFalse(app.live.configured({**config, **invalid}))
+            for field in ("GEMINI_API_KEY", "BOARDBUDDY_LIVE_APPROVED"):
+                with patch.dict(os.environ, {field: "1"}):
+                    self.assertFalse(app.live.configured(config))
+
+    @patch.dict(os.environ, GEMINI_API_KEY="private-fixture")
+    @patch("requests.Session.post")
+    def test_only_status_and_category_survive_provider_failures(self, post):
+        post.return_value.json.side_effect = ValueError("private-fixture")
+        for status, category in ((401, "auth"), (403, "auth"), (400, "request"),
+                                 (429, "quota"), (503, "unavailable"), (302, "response"),
+                                 (200, "response"), (None, "transport")):
+            with self.subTest(status=status):
+                post.reset_mock()
+                post.return_value.status_code = status
+                post.side_effect = None if status else app.live.requests.Timeout("private-fixture")
+                with self.assertRaises(app.live.GrantError) as caught:
+                    app.live.issue(app.live.setup_for(app.live.PRIMARY))
+                error = caught.exception
+                self.assertEqual(error.args, (429 if status == 429 else 502,))
+                self.assertEqual(error.category, "provider_" + category)
+                self.assertEqual(error.provider_status, status)
+                self.assertNotIn("private-fixture", repr(error))
+                post.assert_called_once()

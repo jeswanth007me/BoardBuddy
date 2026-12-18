@@ -7,7 +7,7 @@
   <title>BoardBuddy | Private audio evaluation</title>
   <link rel="stylesheet" href="/static/styles.css">
   <link rel="stylesheet" href="/static/studio.css">
-  {% for script in ('live-audio', 'live-transport', 'live-engine', 'live-evaluation') %}
+  {% for script in (('live-evaluation',) if preflight else ('live-audio', 'live-transport', 'live-engine', 'live-evaluation')) %}
   <script src="/static/{{ script }}.js" defer></script>
   {% endfor %}
 </head>

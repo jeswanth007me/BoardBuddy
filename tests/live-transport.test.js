@@ -102,3 +102,19 @@ test("stop during reconnect cancels pending socket", async () => {
   engine.stop();
   assert.equal(timers.size, 0);
 });
+
+test("non-resumable grant disconnects even with an unsolicited handle", async () => {
+  for (const end of [s => s.receive({ goAway: {} }), s => s.onclose({ code: 1006 })]) {
+    const { engine, sockets, timers, events } = fixture();
+    const setup = { ...options.setup };
+    delete setup.sessionResumption;
+    const pending = engine.start(model, { ...options, setup });
+    sockets[0].ready();
+    await pending;
+    sockets[0].receive({ sessionResumptionUpdate: { resumable: true, newHandle: "fixture" } });
+    end(sockets[0]);
+    assert.equal(events.at(-1), "connection");
+    assert.equal(timers.size, 0);
+    assert.equal(sockets.length, 1);
+  }
+});

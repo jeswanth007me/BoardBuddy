@@ -9,16 +9,28 @@ function studio(options = {}) {
   const controls = {};
   const get = id => controls[id] ||= el();
   const model = get("#eval-model");
+  if (options.preflight) get("#eval-start").dataset = { preflight: "true" };
+  model.value = options.choice || "primary";
   model.selectedOptions = [{ dataset: { model: "primary-model" } }];
   const mic = get("#eval-mic"), eligible = get("#eval-eligible");
   const calls = [], audio = {}, engine = {}, window = el();
+  if (options.page) {
+    window.location = new URL(options.page);
+    controls["#lab-monitor"] = new URL("https://sample-5081.app.github.dev/monitor");
+    get("#lab-route").hidden = true;
+  }
   const document = { ...el(), querySelector: get };
   let expiry, tick;
   vm.runInNewContext(source, {
+    performance: { now: () => options.now },
     crypto: { randomUUID: () => "attempt" }, window, document, AbortSignal,
     setTimeout(fn, ms) { assert.equal(ms, 120000); expiry = fn; },
     setInterval(fn) { tick = fn; }, clearInterval() {}, clearTimeout() {},
     LiveAudio: class {
+      sources = new Set();
+      context = { currentTime: 1, outputLatency: 0.025 };
+      nextTime = 0;
+      play() { this.sources.add(1); return true; }
       async start(send, fail, authorize) { await authorize(); audio.send = send; }
       stop() { audio.stopped = true; }
       interrupt() { audio.interrupted = true; }
@@ -33,6 +45,9 @@ function studio(options = {}) {
       assert.equal(path, "/api/live/evaluation");
       const data = JSON.parse(params.body);
       calls.push(data);
+      audio.page = params.headers["X-BoardBuddy-Page"];
+      if (options.preflight) return Response.json(options.reply, { status: options.status });
+      if (params.headers["X-Lab-Metrics"]) audio.metrics = JSON.parse(params.headers["X-Lab-Metrics"]);
       if (data.action === "start") {
         await options.wait;
         const name = options.model || "primary-model";
@@ -70,11 +85,11 @@ test("evaluation requires both consents, blocks camera, and revocation cuts pend
   assert.equal(s.engine.sent, "one");
   assert.ok(s.engine.stopped && s.audio.stopped);
   assert.equal(s.calls.at(-1).action, "stop");
+  assert.deepEqual(s.audio.metrics, { setup: 35, micStarted: true, cleanupRequested: true, end: "stop" });
 });
 
 test("manual fallback only, quota ends evaluation and no credential enters controls", async () => {
-  const s = studio({ model: "fallback-model" });
-  s.model.value = "fallback";
+  const s = studio({ choice: "fallback", model: "fallback-model" });
   s.model.selectedOptions[0].dataset.model = "fallback-model";
   await s.start();
   assert.equal(s.engine.name, "fallback-model");
@@ -108,4 +123,51 @@ test("expiry, authorization loss and page exit close both devices", async () => 
     assert.ok(s.audio.stopped && s.engine.stopped);
     assert.ok(!s.mic.checked && !s.eligible.checked);
   }
+});
+
+test("offline preflight uses the Start contract and never starts media or a transport", async () => {
+  for (const [status, reply, message] of [
+    [200, { preflight: true, model: "primary-model" }, /Offline check passed/],
+    [403, { error: "origin" }, /origin · HTTP 403/],
+    [401, { error: "private text" }, /http · HTTP 401/],
+  ]) {
+    const s = studio({ preflight: true, status, reply });
+    await s.start();
+    assert.equal(s.calls.length, 1);
+    assert.equal(s.calls[0].action, "start");
+    assert.equal(s.calls[0].camera, false);
+    assert.equal(s.audio.send, undefined);
+    assert.equal(s.engine.name, undefined);
+    assert.match(s.get("#live-status").textContent, message);
+    assert.doesNotMatch(s.get("#live-status").textContent, /private text/);
+    assert.ok(!s.mic.checked && !s.eligible.checked);
+  }
+});
+
+test("offline route guidance sends a fixed label without the browser address", async () => {
+  const s = studio({ preflight: true, page: "http://127.0.0.1:5081/monitor?private",
+    status: 403, reply: { error: "origin" } });
+  assert.equal(s.get("#lab-route").hidden, false);
+  await s.start();
+  assert.equal(s.audio.page, "different");
+  assert.match(s.get("#live-status").textContent, /Open the private lab/);
+  assert.equal(s.calls.length, 1);
+});
+
+test("estimated reply and barge-in measurements use activity timestamps only", async () => {
+  const clock = { now: 50 };
+  const s = studio(clock);
+  await s.start();
+  const frame = Uint8Array.of(0, 10);
+  s.audio.send(frame);
+  clock.now = 400;
+  s.engine.onAudio(frame);
+  clock.now = 500;
+  s.audio.send(frame);
+  clock.now = 650;
+  s.engine.onInterrupt();
+  s.get("#eval-stop").click();
+  assert.equal(s.audio.metrics.estimatedReply, 375);
+  assert.equal(s.audio.metrics.estimatedBarge, 150);
+  assert.equal(s.audio.metrics.scheduled, 1);
 });

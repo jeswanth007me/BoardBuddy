@@ -1,19 +1,28 @@
 <fieldset id="live-test">
+  {% if preflight %}
+  <legend>Offline authorization check</legend>
+  {% if lab_origin %}
+  <p id="lab-route" hidden>Use the private HTTPS address in a new tab.
+    <a id="lab-monitor" href="{{ lab_origin }}/monitor" target="_blank" rel="noopener noreferrer">Open the private lab</a>
+    and sign in there. No sign-in data is transferred.</p>
+  {% endif %}
+  <p>Test the login and consent checks only. No Gemini connection, microphone, camera or token.</p>
+  {% else %}
   <legend>Gemini Live · Restricted engineering evaluation</legend>
   <p>Real cloud audio for up to two minutes. Google may use free-tier data to improve its products.
-    Keep personal or sensitive information and other people’s voices out of the test. Camera sharing is off. Each attempt reserves the test slot for two minutes, even after Stop.</p>
+    Keep personal or sensitive information and other people’s voices out of the test. Camera sharing is off. One attempt is authorized, even if stopped early.</p>
+  {% endif %}
   <label>Model
     <select id="eval-model" autocomplete="off">
-      <option value="primary" data-model="{{ live_models.primary }}">{{ live_models.primary }}</option>
-      <option value="fallback" data-model="{{ live_models.fallback }}">{{ live_models.fallback }} (manual fallback)</option>
+      <option value="{{ choice }}" data-model="{{ live_models[choice] }}">{{ live_models[choice] }}{% if choice == "fallback" %} (manual fallback){% endif %}</option>
     </select>
   </label>
   <label><input type="checkbox" id="eval-eligible" autocomplete="off">
     I am 18 or older and authorized for this private professional test. Regional and audience eligibility have been verified.</label>
   <label><input type="checkbox" id="eval-mic" autocomplete="off">
-    I consent to streaming my microphone to Google for this session, including a possible same-model reconnect.</label>
-  <button type="button" id="eval-start" class="small-button" disabled>Start cloud audio</button>
-  <button type="button" id="eval-stop" class="small-button" disabled>Stop audio</button>
+    {% if preflight %}Simulate microphone consent for this offline check only.{% else %}I consent to streaming my microphone to Google for this session{% if allow_resume %}, including a possible same-model reconnect{% endif %}.{% endif %}</label>
+  <button type="button" id="eval-start" class="small-button" {% if preflight %}data-preflight="true"{% endif %} disabled>{{ "Run offline check" if preflight else "Start cloud audio" }}</button>
+  <button {% if preflight %}hidden{% endif %} type="button" id="eval-stop" class="small-button" disabled>Stop audio</button>
   <p id="live-status" role="status">Disconnected · Microphone off · Camera off</p>
   <small id="eval-metrics"></small>
 </fieldset>
