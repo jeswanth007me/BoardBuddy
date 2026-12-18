@@ -72,3 +72,7 @@ Codex added transient activity timing estimates and allowlisted Stop metrics wit
 ## Phase 3A.4 checkpoint, 2026-12-18
 
 Codex verified the measurement summary against the private evaluation’s sanitized events and documented shutdown and open issues. No provider responses, recordings, credentials, external code or assets were incorporated in the checkpoint.
+
+## Phase 3A.5 offline audio reliability
+
+Codex, the AI Engineer and the Code Reviewer investigated the checkpoint counters and tested playback with synthetic samples. Codex consulted Google's [Live API reference](https://ai.google.dev/api/live) for interruption and turn completion ordering. No external source was copied. Changes to BoardBuddy’s existing Relay-derived playback function cover sample-frame limits, scheduling failure cleanup and cancellation counts. The existing Apache-2.0 attribution and upstream revision in `static/live-audio.js` are retained. No new dependencies or licenses were added.

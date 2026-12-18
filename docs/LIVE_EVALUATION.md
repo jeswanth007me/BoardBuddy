@@ -39,6 +39,29 @@ Stop returned HTTP 200 with `end=stop`. The browser reported that capture starte
 
 This authorization is spent. Any future live attempt requires fresh approval, a new isolated process and separate microphone consent.
 
+## Phase 3A.5 offline reliability review
+
+At checkpoint `6221cec`, only a false return from playback incremented `dropped`. The engine delivered nonempty, aligned PCM of at most 48,000 bytes and the caller accessed the active audio context immediately before playback. The 34 successful schedules could never exhaust the 64-source cap. Stop and interruption cleared scheduled sources separately. A Web Audio exception would have ended the session. Under these conditions, the one-second queue check explains the three rejections. The aggregate counts cannot distinguish an arrival burst, a stalled playback clock or a rounding error.
+
+Synthetic tests use generated samples and a controlled clock. With eleven 125 ms chunks arriving together and the next 26 paced at 125 ms intervals, the one-second queue rejected three. Normal pacing rejected none. The private lab now accepts all 37 in this burst with a 1,500 ms limit. This is a constructed example, not a reconstruction of the original session. The first chunk still starts immediately. A deeper queue can increase the time before later audio plays under sustained bursts. A separate exact-fit test at two seconds reproduced the old floating-point rejection of chunk ten of ten 100 ms chunks. Admission now compares sample frames. The local mock retains its one-second default.
+
+Interruption clears current and pending output, leaves microphone capture running and discards interrupted response audio through the [documented turnComplete boundary](https://ai.google.dev/api/live). If the boundary never arrives, output stays suppressed until it arrives or the session ends. There is no timer that could re-enable stale speech. Recovery and session closure are separate from barge-in. The one-conversation evaluation still prohibits reconnecting.
+
+| Sanitized Stop fields | Meaning |
+| --- | --- |
+| `scheduled`, `peakQueueMs` | Successful schedules and maximum queued playback time observed after scheduling |
+| `dropped` | Sum of `overflow`, `sourceLimit`, `invalid` and `scheduleError` at playback admission. Invalid playback input or a scheduling exception ends the lab session. |
+| `stale` | Suppressed interrupted response parts or audio unavailable for the current playback context. Detached sessions cannot modify a new session's counters. |
+| `interrupts`, `interruptChunks` | Distinct interruption signals and playback sources cancelled by them |
+| `stopChunks`, `recoveryChunks` | Scheduled sources cancelled by teardown or recovery. Already elapsed sources are excluded. |
+| `micSkipped` | Microphone frames rejected by the engine at send time. Frames dropped earlier inside the worklet are outside this count. |
+
+A scheduled source can be partially played before cancellation. Cancellation counts do not measure lost duration. The simulated peer retains a marker across turns on one connection and resets it on a new one. These tests establish client continuity only. Real interruption timing, recall, sound quality and behavior under simultaneous camera load remain unverified. No camera path was enabled.
+
+### Manual offline acceptance, 2026-12-18
+
+The evaluator heard the synthetic notes and reported 37 scheduled and zero dropped on the burst run. They tested manual interruption, confirmed a clear phone rear-camera viewfinder and completed the Studio microphone test. These are operator observations. The temporary preview kept no browser measurement log. No time to audible cutoff, microphone frame count, independent hardware cleanup measurement, simultaneous device result or model recall score was captured. The phone viewfinder ran locally with relay uploads blocked. The temporary preview was stopped and its test fixtures and password removed.
+
 ## Approval checklist
 
 1. Obtain specific permission for real token issuance and a single cloud voice evaluation. Keep the existing offline preview separate. Use a private access list and a trusted browser and machine.

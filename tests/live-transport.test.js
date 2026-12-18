@@ -118,3 +118,27 @@ test("non-resumable grant disconnects even with an unsolicited handle", async ()
     assert.equal(sockets.length, 1);
   }
 });
+
+test("interrupted tail cannot play or supply firstAudio; mic continues on the same socket", async () => {
+  const { engine, sockets, events } = fixture();
+  const pending = engine.start(model, options);
+  const socket = sockets[0];
+  socket.ready();
+  await pending;
+  let stale = 0;
+  engine.onStale = () => stale++;
+  const modelTurn = { parts: [{ inlineData: { mimeType: "audio/pcm;rate=24000", data: "AQI=" } }] };
+  assert.ok(engine.sendAudio(pcm));
+  socket.receive({ serverContent: { interrupted: true, modelTurn } });
+  assert.ok(engine.sendAudio(pcm));
+  socket.receive({ serverContent: { interrupted: true } });
+  socket.receive({ serverContent: { modelTurn } });
+  socket.receive({ serverContent: { turnComplete: true, modelTurn } });
+  assert.equal(stale, 3);
+  assert.deepEqual(events, ["setup", "connected", "cancel", "interruption"]);
+  socket.receive({ serverContent: { modelTurn, turnComplete: true } });
+  assert.deepEqual(events.slice(-2), [pcm, "firstAudio"]);
+  assert.equal(sockets.length, 1);
+  assert.equal(socket.sent.length, 3);
+  engine.stop();
+});

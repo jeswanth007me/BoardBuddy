@@ -4,6 +4,14 @@
 class LiveAudio {
   sources = new Set();
   nextTime = 0;
+  lastReject = null;
+  #ends = new WeakMap();
+  #maxQueue;
+
+  constructor({ maxQueueMs = 1000 } = {}) {
+    this.#maxQueue = Number.isFinite(maxQueueMs) && maxQueueMs > 0
+      ? Math.min(maxQueueMs, 1500) / 1000 : 1;
+  }
 
   async start(onChunk, onFailure, authorize) {
     if (this.context) throw new Error("Microphone already started.");
@@ -15,8 +23,8 @@ class LiveAudio {
     const active = () => this.context === context;
     const fail = () => {
       if (!active()) return;
-      this.stop();
-      onFailure();
+      const cancelled = this.stop();
+      onFailure(cancelled);
     };
     try {
       await context.resume();
@@ -56,41 +64,76 @@ class LiveAudio {
     }
   }
 
+  #reject(reason) {
+    this.lastReject = reason;
+    return false;
+  }
+
   play(bytes) {
     const ctx = this.context;
-    if (!ctx || !(bytes instanceof Uint8Array) || !bytes.length || bytes.length % 2 ||
-        bytes.length > 48000 || this.sources.size >= 64) return false;
-    const start = Math.max(ctx.currentTime, this.nextTime);
-    if (start + bytes.length / 48000 > ctx.currentTime + 1) return false;
-    const pcm = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-    const buffer = ctx.createBuffer(1, bytes.length / 2, 24000);
-    const samples = buffer.getChannelData(0);
-    for (let i = 0; i < samples.length; i++) samples[i] = pcm.getInt16(i * 2, true) / 32768;
-    const source = ctx.createBufferSource();
-    source.buffer = buffer;
-    source.connect(ctx.destination);
-    source.onended = () => {
-      source.disconnect();
-      this.sources.delete(source);
-    };
-    source.start(start);
-    this.sources.add(source);
-    this.nextTime = start + buffer.duration;
-    return true;
+    if (!ctx || ctx.state === "closed") return this.#reject("stale");
+    if (!(bytes instanceof Uint8Array) || !bytes.length || bytes.length % 2 ||
+        bytes.length > 48000) return this.#reject("invalid");
+
+    const now = ctx.currentTime;
+    // A busy main thread may not have dispatched all completed sources' ended events.
+    if (this.sources.size >= 64) {
+      for (const source of this.sources) {
+        if (Math.round((this.#ends.get(source) - now) * 24000) <= 0) this.#release(source);
+      }
+      if (this.sources.size >= 64) return this.#reject("sourceLimit");
+    }
+    // Limit queued frames without adding a startup delay or rounding up at the cap.
+    const queued = Math.round(Math.max(0, this.nextTime - now) * 24000);
+    if (queued + bytes.length / 2 > this.#maxQueue * 24000) return this.#reject("overflow");
+
+    let source;
+    try {
+      const pcm = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+      const buffer = ctx.createBuffer(1, bytes.length / 2, 24000);
+      const samples = buffer.getChannelData(0);
+      for (let i = 0; i < samples.length; i++) samples[i] = pcm.getInt16(i * 2, true) / 32768;
+      source = ctx.createBufferSource();
+      source.buffer = buffer;
+      source.connect(ctx.destination);
+      source.onended = () => this.#release(source);
+      const start = Math.max(ctx.currentTime, this.nextTime);
+      source.start(start);
+      this.sources.add(source);
+      this.nextTime = start + buffer.duration;
+      this.#ends.set(source, this.nextTime);
+      this.lastReject = null;
+      return true;
+    } catch {
+      if (source) this.#release(source);
+      return this.#reject("scheduleError");
+    }
+  }
+
+  #release(source) {
+    source.onended = null;
+    this.sources.delete(source);
+    this.#ends.delete(source);
+    try { source.disconnect(); } catch { /* Already detached. */ }
   }
 
   interrupt() {
+    const now = this.context?.currentTime ?? 0;
+    let cancelled = 0;
     for (const source of this.sources) {
-      source.onended = null;
-      source.stop();
-      source.disconnect();
+      if (Math.round((this.#ends.get(source) - now) * 24000) > 0) {
+        cancelled++;
+        try { source.stop(); } catch { /* Disconnect regardless. */ }
+      }
+      this.#release(source);
     }
-    this.sources.clear();
     this.nextTime = 0;
+    return cancelled;
   }
 
   stop() {
     const context = this.context;
+    const cancelled = this.interrupt();
     this.context = null;
     this.stream?.getTracks().forEach(track => {
       track.onended = null;
@@ -100,7 +143,7 @@ class LiveAudio {
     this.node?.port.close();
     this.node?.disconnect();
     this.stream = this.input = this.node = null;
-    this.interrupt();
     context?.close().catch(() => {});
+    return cancelled;
   }
 }

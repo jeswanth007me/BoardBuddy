@@ -93,3 +93,61 @@ test("stopping pending setup rejects and malformed PCM tears down the next conne
   ] } } });
   assert.deepEqual(events, ["close", "close", "disconnect"]);
 });
+
+test("one session preserves simulated context across turns and resets it on restart", async () => {
+  // The fake peer stores a numeric marker on its connection. No client history is replayed.
+  const { engine, events, transport, sent } = fixture();
+  let setups = 0;
+  const record = transport.send;
+  transport.send = message => {
+    record(message);
+    if (message.setup) {
+      setups++;
+      transport.marker = 0;
+      transport.receive({ setupComplete: {} });
+      return;
+    }
+    assert.deepEqual(Object.keys(message.realtimeInput), ["audio"]);
+    const marker = atob(message.realtimeInput.audio.data).charCodeAt(0);
+    if (marker) transport.marker = marker;
+    transport.receive({ serverContent: { modelTurn: { parts: [{ inlineData: {
+      mimeType: "audio/pcm;rate=24000", data: btoa(String.fromCharCode(transport.marker, 0)),
+    } }] }, turnComplete: true } });
+  };
+  const store = Uint8Array.of(7, 0);
+  const recall = Uint8Array.of(0, 0);
+  await engine.start("mock");
+  assert.ok(engine.sendAudio(store));
+  transport.receive({ serverContent: { interrupted: true, turnComplete: true } });
+  assert.ok(engine.sendAudio(recall));
+  assert.ok(engine.sendAudio(recall));
+  assert.equal(setups, 1);
+  assert.equal(sent.length, 4);
+  assert.deepEqual(events, [store, "interrupt", store, store]);
+  const old = transport.receive;
+  engine.stop();
+  await engine.start("mock");
+  old(reply);
+  assert.ok(engine.sendAudio(recall));
+  assert.equal(setups, 2);
+  assert.deepEqual(events.slice(4), ["close", recall]);
+  engine.stop();
+});
+
+test("non-audio parts and input congestion do not block speech or replay skipped frames", async () => {
+  const { engine, events, transport, sent } = fixture();
+  const ready = engine.start("mock");
+  transport.receive({ setupComplete: {} });
+  await ready;
+  transport.bufferedAmount = 8192;
+  assert.equal(engine.sendAudio(Uint8Array.of(9, 9)), false);
+  transport.receive({ serverContent: { modelTurn: { parts: [
+    { text: "metadata" }, { inlineData: { mimeType: "image/jpeg", data: "ignored" } }, part,
+  ] } } });
+  assert.deepEqual(events, [pcm]);
+  transport.bufferedAmount = 0;
+  assert.ok(engine.sendAudio(pcm));
+  assert.equal(sent.length, 2);
+  assert.deepEqual(JSON.parse(sent[1]), { realtimeInput: { audio: { mimeType: "audio/pcm;rate=16000", data: "AQI=" } } });
+  engine.stop();
+});

@@ -1652,7 +1652,10 @@ def lab_metrics():
     if not isinstance(values, dict):
         return {}
     clean = {}
-    for key in ("setup", "firstAudio", "interruption", "estimatedReply", "estimatedBarge", "scheduled", "dropped"):
+    for key in ("setup", "firstAudio", "interruption", "estimatedReply", "estimatedBarge",
+                "scheduled", "dropped", "peakQueueMs", "overflow", "sourceLimit", "invalid",
+                "scheduleError", "stale", "interrupts", "interruptChunks", "recoveryChunks",
+                "stopChunks", "micSkipped"):
         if type(values.get(key)) is int and 0 <= values[key] <= 120000:
             clean[key] = values[key]
     for key in ("micStarted", "tracksEnded", "cleanupRequested"):

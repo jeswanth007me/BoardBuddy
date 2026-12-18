@@ -93,13 +93,11 @@ class GeminiLiveTransport {
     }
     if (message.goAway) return this.#resume();
     const before = performance.now();
-    this.receive(message);
-    if (message.serverContent?.interrupted) {
+    const event = this.receive(message);
+    if (event === "interrupt") {
       this.#inputTime = undefined;
       this.engine.onMetric?.("interruption", performance.now() - before);
-    } else if (this.#inputTime !== undefined && message.serverContent?.modelTurn?.parts?.some(
-      part => part.inlineData?.mimeType === "audio/pcm;rate=24000" && part.inlineData.data
-    )) {
+    } else if (this.#inputTime !== undefined && event === "audio") {
       this.#firstReceived = true;
       this.engine.onMetric?.("firstAudio", before - this.#inputTime);
       this.#inputTime = undefined;
@@ -113,7 +111,7 @@ class GeminiLiveTransport {
     this.#resumed = true;
     this.#detach();
     this.#retry = setTimeout(() => this.#connect(), 750);
-    this.engine.onInterrupt();
+    this.engine.onInterrupt("recovery");
     this.engine.onStatus?.("reconnecting");
   }
 

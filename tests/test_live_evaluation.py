@@ -331,3 +331,12 @@ class EvaluationTests(unittest.TestCase):
         self.assertEqual(json.loads(self.events[-1])["metrics"],
                          dict(setup=320, estimatedReply=580, tracksEnded=True, end="stop", scheduled=42))
         self.assertNotIn(self.key, str(self.events))
+
+    def test_stop_accepts_only_bounded_playback_diagnostics(self):
+        self.assertEqual(self.request().status_code, 200)
+        counts = dict(overflow=1, sourceLimit=2, scheduleError=3, invalid=1, stale=5, peakQueueMs=1400,
+                      interrupts=1, interruptChunks=4, stopChunks=2, recoveryChunks=1, micSkipped=2)
+        data = dict(counts, raw=self.key, micStarted=1, scheduled=False, dropped=-1, setup=120001)
+        self.request(dict(CHECK, action="stop"), headers={**HEADERS, "X-Lab-Metrics": json.dumps(data)})
+        self.assertEqual(json.loads(self.events[-1])["metrics"], counts)
+        self.assertNotIn(self.key, str(self.events))

@@ -44,6 +44,10 @@
     control("stop", { id: run.id }, run.summary).catch(() => {});
   }
 
+  function count(run, name, amount = 1) {
+    if (amount > 0) run.measurements[name] = (run.measurements[name] || 0) + amount;
+  }
+
   function finish(run, reason) {
     if (!run || current !== run) return;
     current = null;
@@ -51,7 +55,7 @@
     clearInterval(run.timer);
     run.engine.stop();
     const tracks = run.audio.stream?.getTracks();
-    run.audio.stop();
+    count(run, "stopChunks", run.audio.stop() || 0);
     if (tracks?.length) run.measurements.tracksEnded = tracks.every(t => t.readyState === "ended");
     run.summary = {
       ...run.measurements, micStarted: !!run.ready, cleanupRequested: true,
@@ -123,19 +127,25 @@
     }
     const run = current = {
       id: fields.attempt, choice: fields.choice, expected: model.selectedOptions[0].dataset.model,
-      deadline: Date.now() + 120000, audio: new LiveAudio(), timings: new Map(), measurements: {},
+      deadline: Date.now() + 120000, audio: new LiveAudio({ maxQueueMs: 1500 }), timings: new Map(), measurements: {},
     };
     run.engine = new LiveEngine({
+      onStale() { if (current === run) count(run, "stale"); },
       onAudio(bytes) {
-        if (!allowed(run) || !run.ready) return;
+        if (!allowed(run)) return;
+        if (!run.ready || !run.audio.context) return count(run, "stale");
         const m = run.measurements;
         const ctx = run.audio.context;
         const queued = Math.max(0, run.audio.nextTime - ctx.currentTime);
         if (!run.audio.play(bytes)) {
-          m.dropped = (m.dropped || 0) + 1;
+          const reason = run.audio.lastReject;
+          count(run, reason);
+          if (reason !== "stale") count(run, "dropped");
+          if (reason === "scheduleError" || reason === "invalid") finish(run, "audio");
           return;
         }
-        m.scheduled = (m.scheduled || 0) + 1;
+        count(run, "scheduled");
+        m.peakQueueMs = Math.max(m.peakQueueMs || 0, Math.round(1000 * (run.audio.nextTime - ctx.currentTime)));
         if (!run.replyStarted && activeFrame(bytes)) {
           run.replyStarted = true;
           if (run.lastVoice !== undefined) {
@@ -144,18 +154,24 @@
           }
         }
       },
-      onInterrupt() {
-        run.audio.interrupt();
-        if (run.bargeStart !== undefined) {
+      onInterrupt(reason) {
+        if (current !== run || reason === "recovery") return;
+        const cancelled = run.audio.interrupt();
+        count(run, "interrupts");
+        count(run, "interruptChunks", cancelled || 0);
+        if (cancelled && run.bargeStart !== undefined) {
           run.measurements.estimatedBarge = Math.round(performance.now() - run.bargeStart);
-          run.bargeStart = undefined;
         }
+        run.bargeStart = undefined;
       },
       onDisconnect(reason) { finish(run, reason); },
       onStatus(state) {
         if (!allowed(run)) return;
         run.reconnecting = state === "reconnecting";
-        if (run.reconnecting) run.audio.interrupt();
+        if (run.reconnecting) {
+          run.bargeStart = undefined;
+          count(run, "recoveryChunks", run.audio.interrupt() || 0);
+        }
         indicate(run);
       },
       onMetric(name, ms) {
@@ -175,18 +191,21 @@
     try {
       await run.audio.start(bytes => {
         if (!allowed(run) || !run.ready || run.reconnecting) return;
-        run.engine.sendAudio(bytes);
+        if (!run.engine.sendAudio(bytes)) return count(run, "micSkipped");
         if (activeFrame(bytes)) {
           const now = performance.now();
           if (!run.replyStarted) run.lastVoice = now;
-          if (run.audio.sources.size && (run.lastActive === undefined || now - run.lastActive > 160)) {
+          if (run.audio.nextTime > run.audio.context.currentTime && (run.lastActive === undefined || now - run.lastActive > 160)) {
             run.bargeStart = now;
           }
           run.lastActive = now;
-        } else if (!run.audio.sources.size) {
+        } else if (run.audio.nextTime <= run.audio.context.currentTime) {
           run.bargeStart = undefined;
         }
-      }, () => finish(run, "audio"), async () => {
+      }, cancelled => {
+        count(run, "stopChunks", cancelled || 0);
+        finish(run, "audio");
+      }, async () => {
         if (!allowed(run)) throw new Error();
         try {
           const grant = await control("start", fields);

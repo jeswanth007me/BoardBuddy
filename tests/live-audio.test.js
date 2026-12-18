@@ -26,7 +26,7 @@ test("worklet encodes 20 ms PCM16 LE across blocks and bounds unacknowledged fra
   assert.equal(frames.length, 5);
 });
 
-function setup(delayPermission = false) {
+function setup(delayPermission = false, options = {}) {
   const track = { stop() { this.stopped = true; } };
   const stream = { getTracks: () => [track], getAudioTracks: () => [track] };
   let grant;
@@ -51,7 +51,8 @@ function setup(delayPermission = false) {
     port = { close() {}, postMessage() {} };
     disconnect() {}
   }
-  const audio = vm.runInNewContext(script("live-audio") + "\nnew LiveAudio()", {
+  const audio = vm.runInNewContext(script("live-audio") + "\nnew LiveAudio(options)", {
+    options,
     AudioContext, AudioWorkletNode, Uint8Array, window: { isSecureContext: true, AudioContext, AudioWorkletNode },
     navigator: { mediaDevices: { getUserMedia(opts) {
       assert.equal(opts.video, false);
@@ -108,7 +109,10 @@ test("processor failure closes mic and context, suppressing late messages", asyn
 test("microphone loss cancels queued playback and isolates a restarted worklet", async () => {
   const { audio, track } = setup();
   let failures = 0, chunks = 0;
-  const start = () => audio.start(() => chunks++, () => failures++);
+  const start = () => audio.start(() => chunks++, cancelled => {
+    assert.equal(cancelled, 1);
+    failures++;
+  });
   await start();
   const { node, context } = audio;
   const message = { data: new ArrayBuffer(640) };
@@ -134,4 +138,159 @@ test("microphone loss cancels queued playback and isolates a restarted worklet",
   audio.node.port.onmessage(message);
   assert.equal(chunks, 2);
   audio.stop();
+});
+
+test("burst headroom schedules immediately, with a hard upper limit and recovery", async () => {
+  for (const maxQueueMs of [1500, 9000]) {
+    const { audio } = setup(false, { maxQueueMs });
+    await audio.start();
+    const chunk = new Uint8Array(4800);
+    for (let i = 0; i < 15; i++) assert.ok(audio.play(chunk));
+    assert.equal([...audio.sources][0].time, 2);
+    assert.equal(audio.play(chunk), false);
+    assert.equal(audio.lastReject, "overflow");
+    audio.context.currentTime += 0.1;
+    assert.ok(audio.play(chunk));
+    assert.equal(audio.lastReject, null);
+    assert.equal(audio.stop(), 15);
+    assert.equal(audio.play(chunk), false);
+    assert.equal(audio.lastReject, "stale");
+  }
+});
+
+test("source limit recovers even with delayed ended events", async () => {
+  const { audio } = setup();
+  await audio.start();
+  const chunk = new Uint8Array(480);
+  for (let i = 0; i < 64; i++) assert.ok(audio.play(chunk));
+  assert.equal(audio.play(chunk), false);
+  assert.equal(audio.lastReject, "sourceLimit");
+  audio.context.currentTime = 3;
+  assert.ok(audio.play(chunk));
+  assert.equal(audio.sources.size, 1);
+  assert.equal(audio.interrupt(), 1);
+  assert.equal(audio.interrupt(), 0);
+  audio.stop();
+});
+
+test("interruption clears pending speech, ignores late callbacks and keeps capturing", async () => {
+  const { audio, track } = setup();
+  let frames = 0;
+  await audio.start(() => frames++);
+  const mic = () => audio.node.port.onmessage({ data: new ArrayBuffer(640) });
+  const chunk = new Uint8Array(4800);
+  mic();
+  for (let i = 0; i < 3; i++) assert.ok(audio.play(chunk));
+  const [elapsed, playing, pending] = audio.sources;
+  const late = pending.onended;
+  audio.context.currentTime = 2.15;
+  assert.equal(audio.interrupt(), 2);
+  assert.ok(!elapsed.stopped && playing.stopped && pending.stopped);
+  mic();
+  assert.ok(audio.play(chunk));
+  late();
+  assert.equal(audio.sources.size, 1);
+  assert.equal([...audio.sources][0].time, 2.15);
+  assert.equal(frames, 2);
+  assert.ok(!track.stopped);
+  assert.equal(audio.stop(), 1);
+  assert.ok(track.stopped);
+});
+
+test("invalid PCM and Web Audio failures are distinct and leave no phantom queue", async () => {
+  const { audio, track } = setup();
+  await audio.start();
+  assert.equal(audio.play(new Uint8Array(3)), false);
+  assert.equal(audio.lastReject, "invalid");
+  const create = audio.context.createBufferSource;
+  const failed = create();
+  failed.start = () => { throw Error("synthetic failure"); };
+  failed.disconnect = () => { failed.detached = true; };
+  audio.context.createBufferSource = () => failed;
+  const chunk = new Uint8Array(4800);
+  assert.equal(audio.play(chunk), false);
+  assert.equal(audio.lastReject, "scheduleError");
+  assert.ok(failed.detached && !track.stopped);
+  assert.equal(audio.sources.size, 0);
+  assert.equal(audio.nextTime, 0);
+  audio.context.createBufferSource = create;
+  assert.ok(audio.play(chunk));
+  assert.equal(audio.lastReject, null);
+  audio.stop();
+});
+
+test("ten 100 ms chunks fit the default queue exactly, one more sample overflows", async () => {
+  const { audio } = setup();
+  await audio.start();
+  assert.equal(audio.context.currentTime, 2);
+  for (let i = 0; i < 10; i++) assert.ok(audio.play(new Uint8Array(4800)));
+  assert.equal(audio.play(new Uint8Array(2)), false);
+  assert.equal(audio.lastReject, "overflow");
+  audio.context.currentTime = 3;
+  assert.equal(audio.stop(), 0);
+});
+
+test("synthetic 37-chunk trace isolates burst pressure from normal pacing", async () => {
+  // Counterexample based on aggregate counts only. No recorded PCM or original arrival times.
+  for (const [maxQueueMs, burst, expected] of [[1000, 11, 3], [1000, 1, 0], [1500, 11, 0]]) {
+    const { audio } = setup(false, { maxQueueMs });
+    await audio.start();
+    const chunk = new Uint8Array(6000); // 125 ms
+    let drops = 0;
+    for (let i = 0; i < 37; i++) {
+      if (i >= burst) audio.context.currentTime += 0.125;
+      if (!audio.play(chunk)) {
+        assert.equal(audio.lastReject, "overflow");
+        drops++;
+      }
+    }
+    assert.equal(drops, expected);
+    assert.equal([...audio.sources][0].time, 2);
+    audio.stop();
+  }
+});
+
+test("mic worklet keeps sending during playback, interruption and a new response", async () => {
+  const { audio, track } = setup();
+  const Engine = vm.runInNewContext(script("live-engine") + "\nLiveEngine",
+    { Uint8Array, atob, btoa, setTimeout, clearTimeout });
+  let sent = 0, stale = 0;
+  const peer = {
+    bufferedAmount: 0,
+    open(receive) { this.receive = receive; },
+    send(message) {
+      if (message.setup) return this.receive({ setupComplete: {} });
+      assert.deepEqual(Object.keys(message.realtimeInput), ["audio"]);
+      assert.equal(message.realtimeInput.audio.mimeType, "audio/pcm;rate=16000");
+      sent++;
+    },
+    close() {},
+  };
+  const engine = new Engine({
+    createTransport: () => peer, onAudio: bytes => assert.ok(audio.play(bytes)),
+    onInterrupt: () => audio.interrupt(), onStale: () => stale++,
+    onDisconnect: () => assert.fail("unexpected disconnect"),
+  });
+  await audio.start(bytes => assert.ok(engine.sendAudio(bytes)), () => assert.fail("mic failure"),
+    () => engine.start("mock"));
+  const frame = audio.node.port.onmessage;
+  const send = () => frame({ data: new ArrayBuffer(640) });
+  const reply = { modelTurn: { parts: [{ inlineData: { mimeType: "audio/pcm;rate=24000", data: "AQI=" } }] } };
+  peer.receive({ serverContent: reply });
+  const first = [...audio.sources][0];
+  send();
+  peer.receive({ serverContent: { interrupted: true } });
+  assert.ok(first.stopped);
+  send();
+  peer.receive({ serverContent: { ...reply, turnComplete: true } });
+  assert.equal(stale, 1);
+  assert.equal(audio.sources.size, 0);
+  peer.receive({ serverContent: reply });
+  assert.equal(audio.sources.size, 1);
+  send();
+  assert.ok(!track.stopped);
+  engine.stop();
+  audio.stop();
+  send();
+  assert.equal(sent, 3);
 });

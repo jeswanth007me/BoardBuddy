@@ -18,12 +18,13 @@ class MockLiveTransport {
 }
 
 class LiveEngine {
-  constructor({ onAudio, onInterrupt, onDisconnect, onStatus, onMetric, createTransport = () => new MockLiveTransport() }) {
+  constructor({ onAudio, onInterrupt, onStale, onDisconnect, onStatus, onMetric, createTransport = () => new MockLiveTransport() }) {
     this.onStatus = onStatus;
     this.onMetric = onMetric;
     this.createTransport = createTransport;
     this.onAudio = onAudio;
     this.onInterrupt = onInterrupt;
+    this.onStale = onStale;
     this.onDisconnect = onDisconnect;
     this.session = null;
   }
@@ -34,7 +35,7 @@ class LiveEngine {
     }
     const transport = options === undefined ? this.createTransport() : new GeminiLiveTransport(model, options, this);
     return new Promise((resolve, reject) => {
-      const session = { transport, reject, ready: false };
+      const session = { transport, reject, ready: false, interrupted: false };
       this.session = session;
       const fail = (reason = "connection") => {
         if (this.session !== session) return;
@@ -58,7 +59,14 @@ class LiveEngine {
               return;
             }
             const content = message.serverContent;
-            if (content?.interrupted) return this.onInterrupt();
+            // An interrupted generation ends at turnComplete. Keep sending mic
+            // frames on this session while discarding the old response's tail.
+            const interrupted = content?.interrupted && !session.interrupted;
+            if (interrupted) {
+              session.interrupted = true;
+              this.onInterrupt();
+            }
+            let receivedAudio = false;
             const parts = content?.modelTurn?.parts || [];
             if (!Array.isArray(parts) || parts.length > 64) return fail();
             for (const part of parts) {
@@ -67,10 +75,21 @@ class LiveEngine {
               if (!blob || blob.mimeType !== "audio/pcm;rate=24000") continue;
               // At most one second of mono PCM per encoded part.
               if (typeof blob.data !== "string" || blob.data.length > 64000) return fail();
+              if (session.interrupted) {
+                if (blob.data.length) this.onStale?.();
+                continue;
+              }
               const raw = atob(blob.data);
               if (raw.length % 2) return fail();
-              if (raw.length) this.onAudio(Uint8Array.from(raw, c => c.charCodeAt(0)));
+              if (raw.length) {
+                receivedAudio = true;
+                this.onAudio(Uint8Array.from(raw, c => c.charCodeAt(0)));
+              }
             }
+            if (content?.turnComplete) session.interrupted = false;
+            // The transport times only fresh events, never suppressed parts or duplicate signals.
+            if (interrupted) return "interrupt";
+            if (receivedAudio) return "audio";
           } catch {
             fail();
           }

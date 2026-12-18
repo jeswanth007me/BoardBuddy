@@ -30,15 +30,28 @@ function studio(options = {}) {
       sources = new Set();
       context = { currentTime: 1, outputLatency: 0.025 };
       nextTime = 0;
-      play() { this.sources.add(1); return true; }
+      constructor(settings) { audio.settings = settings; }
+      play() {
+        this.lastReject = options.reject;
+        if (this.lastReject) return false;
+        this.nextTime = Math.max(this.context.currentTime, this.nextTime) + 0.1;
+        this.sources.add(this.nextTime);
+        return true;
+      }
       async start(send, fail, authorize) { await authorize(); audio.send = send; }
-      stop() { audio.stopped = true; }
-      interrupt() { audio.interrupted = true; }
+      stop() { audio.stopped = true; return this.interrupt(); }
+      interrupt() {
+        audio.interrupted = true;
+        const count = this.sources.size;
+        this.sources.clear();
+        this.nextTime = 0;
+        return count;
+      }
     },
     LiveEngine: class {
       constructor(callbacks) { Object.assign(engine, callbacks); }
       async start(name) { engine.name = name; }
-      sendAudio(bytes) { engine.sent = bytes; }
+      sendAudio(bytes) { engine.sent = bytes; return !options.congested; }
       stop() { engine.stopped = true; }
     },
     async fetch(path, params) {
@@ -170,4 +183,54 @@ test("estimated reply and barge-in measurements use activity timestamps only", a
   assert.equal(s.audio.metrics.estimatedReply, 375);
   assert.equal(s.audio.metrics.estimatedBarge, 150);
   assert.equal(s.audio.metrics.scheduled, 1);
+});
+
+test("Stop separates rejected chunks, stale tails and intentional playback cancellations", async () => {
+  const settings = { now: 0 };
+  const s = studio(settings);
+  const frame = Uint8Array.of(0, 10);
+  await s.start();
+  assert.equal(s.audio.settings.maxQueueMs, 1500);
+  s.engine.onAudio(frame);
+  s.engine.onAudio(frame);
+  s.engine.onInterrupt();
+  s.engine.onStale();
+  s.engine.onAudio(frame);
+  s.engine.onInterrupt("recovery");
+  s.engine.onStatus("reconnecting");
+  s.engine.onStatus("connected");
+  s.engine.onAudio(frame);
+  for (const reason of ["overflow", "sourceLimit", "stale"]) {
+    settings.reject = reason;
+    s.engine.onAudio(frame);
+  }
+  s.get("#eval-stop").click();
+  assert.deepEqual(s.audio.metrics, {
+    scheduled: 4, peakQueueMs: 200, interruptChunks: 2, interrupts: 1, recoveryChunks: 1,
+    stale: 2, overflow: 1, sourceLimit: 1, dropped: 2, stopChunks: 1,
+    micStarted: true, cleanupRequested: true, end: "stop",
+  });
+});
+
+test("a scheduling failure ends the run without replay, reconnect or raw errors", async () => {
+  const s = studio({ reject: "scheduleError" });
+  await s.start();
+  s.engine.onAudio(Uint8Array.of(0, 10));
+  assert.equal(s.audio.metrics.scheduleError, 1);
+  assert.equal(s.audio.metrics.dropped, 1);
+  assert.equal(s.audio.metrics.end, "audio");
+  assert.ok(s.audio.stopped && s.engine.stopped);
+  assert.deepEqual(s.calls.map(c => c.action), ["start", "stop"]);
+});
+
+test("unsent microphone activity cannot start a barge-in timer", async () => {
+  const s = studio({ now: 100, congested: true });
+  await s.start();
+  const frame = Uint8Array.of(0, 10);
+  s.engine.onAudio(frame);
+  s.audio.send(frame);
+  s.engine.onInterrupt();
+  s.get("#eval-stop").click();
+  assert.equal(s.audio.metrics.micSkipped, 1);
+  assert.equal(s.audio.metrics.estimatedBarge, undefined);
 });
