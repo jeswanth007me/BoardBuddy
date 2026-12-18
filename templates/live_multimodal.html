@@ -1,0 +1,26 @@
+<fieldset class="local-media">
+  <legend>Offline camera and voice test</legend>
+  <p>AI is off. No model sees or hears you. The test discards sound and images in this browser.</p>
+  <video id="local-video" muted playsinline autoplay hidden aria-label="Laptop camera preview"></video>
+  <div class="local-row">
+    <button id="local-preview" class="small-button" type="button">Preview laptop camera</button>
+    <span id="local-camera" role="status">Laptop camera off</span>
+  </div>
+  <label><input id="local-mic" type="checkbox" autocomplete="off"> Allow microphone input for up to two minutes</label>
+  <div class="local-row">
+    <button id="local-start" class="small-button" type="button" disabled>Start test</button>
+    <button id="local-stop" class="small-button" type="button" disabled>Stop test</button>
+    <button id="local-tone" class="small-button" type="button" disabled>Play test tone</button>
+    <button id="local-cut" class="small-button" type="button" disabled>Interrupt tone</button>
+  </div>
+  <p id="local-voice" role="status">Microphone off</p>
+  <label>Test camera
+    <select id="local-source" autocomplete="off">
+      <option value="phone">Phone</option>
+      <option value="laptop">Laptop</option>
+    </select>
+  </label>
+  <label><input id="local-frames" type="checkbox" autocomplete="off" disabled> Include this camera in the local test (up to 1 frame/s)</label>
+  <p id="local-selection" role="status">No camera included</p>
+  <div id="local-count"></div>
+</fieldset>

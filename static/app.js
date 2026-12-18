@@ -133,7 +133,9 @@ async function checkService() {
   try {
     const response = await fetch("/api/health");
     const health = await response.json();
-    if (health.provider === "gemini") {
+    if (health.provider === "offline") {
+      setServiceStatus("offline", "Offline test · AI off");
+    } else if (health.provider === "gemini") {
       setServiceStatus("offline", "Google Gemini · inference disabled");
     } else if (health.ollama !== "online") {
       setServiceStatus("offline", "Ollama is not responding on the server");

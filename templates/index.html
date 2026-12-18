@@ -56,7 +56,14 @@
       </section>
 
       <section id="components" class="workbench" aria-label="Photo identification workspace">
-        <div class="workbench-panel upload-panel">
+        {% if config.OFFLINE_MEDIA %}
+        <div class="workbench-panel">
+          <h2>Offline camera and voice test</h2>
+          <p>Add parts manually. Photo uploads, scans and AI replies are off.</p>
+          <a href="/monitor">Open Studio</a>
+        </div>
+        {% endif %}
+        <div class="workbench-panel upload-panel" {% if config.OFFLINE_MEDIA %}hidden{% endif %}>
           <div class="section-heading">
             <div>
               <p class="step-label">01 / PHOTO</p>

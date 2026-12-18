@@ -176,7 +176,10 @@ async function pollRelay() {
 }
 
 // Start relay polling immediately if core elements are present
-if (image && placeholder && badge) {
+if (document.querySelector("#paired-image")) {
+  // The offline phone link has its own direct channel and never starts auto-scan.
+  autoAnalyzeEnabled = false;
+} else if (image && placeholder && badge) {
   pollRelay();
 } else {
   console.error("BoardBuddy: Core relay DOM elements (#relay-image, #monitor-placeholder, #monitor-badge) not found.");

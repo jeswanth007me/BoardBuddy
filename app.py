@@ -16,6 +16,8 @@ from itsdangerous import BadSignature, URLSafeSerializer
 from werkzeug.datastructures import CallbackDict
 from flask.sessions import SessionInterface, SessionMixin
 
+from phone_link import PhoneLinks
+
 from ai import AIProvider, ProviderError, live
 from ai.consent import ConsentLimit, ImageConsents
 from ai.gemini import DEFAULT_MODEL as GEMINI_DEFAULT_MODEL
@@ -43,6 +45,7 @@ app.config.update(
     BOARDBUDDY_PASSWORD=os.environ.get("BOARDBUDDY_PASSWORD"),
     LIVE_EVALUATION=os.getenv("BOARDBUDDY_LIVE_EVALUATION") == "1",
     LIVE_PREFLIGHT=os.getenv("BOARDBUDDY_LIVE_PREFLIGHT") == "1",
+    OFFLINE_MEDIA=os.getenv("BOARDBUDDY_OFFLINE_MEDIA") == "1",
     LIVE_MOCK=os.environ.get("BOARDBUDDY_LIVE_MOCK") == "1",
     SESSION_COOKIE_HTTPONLY=True,
     SESSION_COOKIE_SECURE=True,
@@ -344,6 +347,24 @@ def enforce_csrf():
 
 
 EVALUATION = live.Evaluation()
+PHONE_LINKS = PhoneLinks()
+
+
+@app.before_request
+def isolate_offline_media():
+    if not app.config["OFFLINE_MEDIA"]:
+        return
+    if (not app.config["LIVE_MOCK"] or app.config["LIVE_EVALUATION"] or app.config["LIVE_PREFLIGHT"]
+            or app.config["DEBUG"] or app.config["IMAGE_PROVIDER"] != "ollama"
+            or "GEMINI_API_KEY" in os.environ or "BOARDBUDDY_LIVE_APPROVED" in os.environ):
+        abort(403)
+    # In Codespaces even the ordinary frame relay would upload images to a remote host.
+    if request.path.startswith("/api/") and request.endpoint not in {
+            "offline_link", "offline_presence", "live_session", "health", "get_projects", "experiment_plan",
+            "student_intention", "get_inventory", "add_inventory", "update_inventory_item",
+            "delete_inventory_item", "clear_inventory"}:
+        abort(403)
+
 
 
 @app.before_request
@@ -379,6 +400,16 @@ def add_security_headers(response):
             response.headers["Content-Security-Policy"] = (
                 "default-src 'self'; connect-src 'self'; media-src 'none'; worker-src 'none'; "
                 "frame-ancestors 'none'; form-action 'self'; object-src 'none'; base-uri 'none'")
+    if app.config["OFFLINE_MEDIA"]:
+        microphone = "(self)" if request.endpoint == "monitor" else "()"
+        camera_policy = "(self)" if request.endpoint in ("camera", "monitor") else "()"
+        response.headers["Permissions-Policy"] = (
+            f"camera={camera_policy}, microphone={microphone}, display-capture=()")
+        response.headers["Content-Security-Policy"] = (
+            "default-src 'self'; connect-src 'self'; img-src 'self' blob: data:; media-src 'self' blob:; "
+            "style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; form-action 'self'; "
+            "object-src 'none'; base-uri 'none'")
+        response.headers["Cache-Control"] = "no-store"
     response.headers.setdefault("X-Content-Type-Options", "nosniff")
     response.headers.setdefault("Referrer-Policy", "same-origin")
     if request.endpoint != "static":
@@ -515,7 +546,31 @@ def student_intention():
 @app.get("/camera")
 @login_required
 def camera():
-    return render_template("camera.html")
+    return render_template("offline_phone.html" if app.config["OFFLINE_MEDIA"] else "camera.html")
+
+
+@app.get("/api/offline/presence")
+@login_required
+def offline_presence():
+    if not app.config["OFFLINE_MEDIA"]:
+        abort(403)
+    return jsonify(active=True)
+
+
+@app.post("/api/offline/link")
+@login_required
+def offline_link():
+    if not app.config["OFFLINE_MEDIA"]:
+        abort(403)
+    if not request.is_json or not request.content_length or request.content_length > 12288:
+        abort(400)
+    try:
+        result = PHONE_LINKS.exchange(session.sid, request.get_json(silent=True))
+    except RecursionError:
+        abort(400)
+    if result is None:
+        return jsonify(error="Pairing unavailable."), 403
+    return jsonify(result)
 
 
 @app.route("/login", methods=["GET", "POST"])
@@ -560,6 +615,7 @@ def login():
 @app.post("/logout")
 @login_required
 def logout():
+    PHONE_LINKS.forget(session.sid)
     EVALUATION.stop(session.sid)
     session.clear()
     return redirect(url_for("login"))
@@ -599,6 +655,8 @@ def server_settings(environ=None):
 @app.get("/api/health")
 @login_required
 def health():
+    if app.config["OFFLINE_MEDIA"]:
+        return jsonify(provider="offline")
     if app.config["IMAGE_PROVIDER"] == "gemini":
         return jsonify({
             "provider": "gemini",

@@ -18,7 +18,10 @@ class MockLiveTransport {
 }
 
 class LiveEngine {
-  constructor({ onAudio, onInterrupt, onStale, onDisconnect, onStatus, onMetric, createTransport = () => new MockLiveTransport() }) {
+  #frames;
+
+  constructor({ onFrame, onAudio, onInterrupt, onStale, onDisconnect, onStatus, onMetric, createTransport = () => new MockLiveTransport() }) {
+    this.onFrame = onFrame;
     this.onStatus = onStatus;
     this.onMetric = onMetric;
     this.createTransport = createTransport;
@@ -35,7 +38,7 @@ class LiveEngine {
     }
     const transport = options === undefined ? this.createTransport() : new GeminiLiveTransport(model, options, this);
     return new Promise((resolve, reject) => {
-      const session = { transport, reject, ready: false, interrupted: false };
+      const session = { transport, reject, offline: options === undefined && transport instanceof MockLiveTransport, ready: false, interrupted: false };
       this.session = session;
       const fail = (reason = "connection") => {
         if (this.session !== session) return;
@@ -109,6 +112,22 @@ class LiveEngine {
     });
   }
 
+  allowFrames() {
+    if (!this.session?.ready || !this.session.offline || typeof this.onFrame !== "function" ||
+        typeof OfflineFrames === "undefined") return false;
+    this.#frames ??= new OfflineFrames();
+    this.#frames.allow(this.session.transport, this.onFrame);
+    return true;
+  }
+
+  offerFrame(source) {
+    return this.#frames?.offer(source) ?? false;
+  }
+
+  revokeFrames() {
+    this.#frames?.revoke();
+  }
+
   sendAudio(bytes) {
     const session = this.session;
     // Drop rather than queue stale speech. Cap input at 100 ms per chunk.
@@ -128,6 +147,7 @@ class LiveEngine {
   stop() {
     const session = this.session;
     if (!session) return;
+    this.revokeFrames();
     this.session = null;
     clearTimeout(session.timeout);
     if (!session.ready) session.reject(new Error("Live setup ended"));

@@ -15,7 +15,15 @@
   {% if config.LIVE_MOCK %}
   <script src="{{ url_for('static', filename='live-audio.js') }}" defer></script>
   <script src="{{ url_for('static', filename='live-engine.js') }}" defer></script>
+  {% if config.OFFLINE_MEDIA %}
+  <link rel="stylesheet" href="/static/live-multimodal.css">
+  <link rel="stylesheet" href="/static/phone-link.css">
+  <script src="/static/live-frames.js" defer></script>
+  <script src="/static/phone-link.js" defer></script>
+  <script src="/static/live-multimodal.js" defer></script>
+  {% else %}
   <script src="{{ url_for('static', filename='live-session.js') }}" defer></script>
+  {% endif %}
   {% endif %}
 </head>
 <body data-image-provider="{{ 'gemini' if cloud_images else 'ollama' }}" class="studio">
@@ -41,6 +49,26 @@
 
         <!-- ==================== LEFT PANEL: LIVE CAMERA ==================== -->
         <section class="command-panel command-panel-left" aria-label="Live phone camera feed and snapshot capture">
+          {% if config.OFFLINE_MEDIA %}
+          <div class="panel-top-row">
+            <h2 class="panel-heading">Phone camera</h2>
+            <span class="teacher-tag">AI off</span>
+          </div>
+          <div class="camera-view monitor-view">
+            <img id="paired-image" alt="Direct view from the paired phone" hidden>
+            <div class="camera-placeholder" id="paired-placeholder">
+              <p>Connect a phone on the same Wi-Fi</p>
+              <span>Open this site’s /camera page on your phone. Sign in and enter the code from this laptop.</span>
+            </div>
+          </div>
+          <div class="phone-link">
+            <button id="pair-start" class="small-button" type="button">Pair phone</button>
+            <button id="pair-stop" class="small-button" type="button" disabled>Disconnect phone</button>
+            <output id="pair-code" aria-label="Private pairing code"></output>
+            <p id="pair-status" role="status">No phone connected</p>
+            <p>Pairing lasts up to two minutes. Only connection details pass through the server. Images go directly to this tab. Select the phone separately to include frames in the offline test.</p>
+          </div>
+          {% else %}
           <div class="panel-top-row">
             <div>
               <h2 class="panel-heading">Phone camera</h2>
@@ -86,6 +114,7 @@
             <summary>Camera privacy</summary>
             {% include "image_privacy.html" %}
           </details>
+          {% endif %}
           <details id="studio-components">
             <summary>Components <span id="quick-inv-count" class="quick-inv-count">(loading…)</span></summary>
             <div id="quick-inv-pills" class="quick-inv-pills">
@@ -93,7 +122,7 @@
             </div>
             <a href="/dashboard#suggestions-title">Review inventory</a>
           </details>
-          <a href="/dashboard#upload-zone">Upload a photo or add parts manually</a>
+          <a href="/dashboard#components">{{ "Add parts manually" if config.OFFLINE_MEDIA else "Upload a photo or add parts manually" }}</a>
         </section>
 
         <section class="command-panel command-panel-right" aria-label="Teacher conversation">
@@ -101,7 +130,9 @@
             <h2 class="panel-heading">BoardBuddy</h2>
             <span class="teacher-tag">Your electronics teacher</span>
           </div>
-          {% if config.LIVE_MOCK %}
+          {% if config.OFFLINE_MEDIA %}
+          {% include "live_multimodal.html" %}
+          {% elif config.LIVE_MOCK %}
           <fieldset id="live-test">
             <legend>Local voice test · Gemini Live off</legend>
             <p>Up to two minutes. This browser discards audio. Optional camera testing counts frame updates without reading images.
@@ -139,7 +170,7 @@
 
           </div>
           <!-- Persistent Chat Interface -->
-          <div class="chat-wrapper">
+          <div class="chat-wrapper" {% if config.OFFLINE_MEDIA %}hidden{% endif %}>
             <div class="chat-feed" id="chat-feed" aria-label="Conversation" tabindex="0" role="log" aria-live="polite">
               <div class="teacher-intro">
                 <div class="teacher-greeting">

@@ -1,0 +1,8 @@
+.phone-link { margin: 14px 0; line-height: 1.5; color: var(--ink); font-size: 15px; }
+.phone-link p { margin: 10px 0; }
+.phone-link label, .phone-link output:not(:empty) { display: block; margin: 16px 0; font-weight: 700; }
+.phone-link output:not(:empty), .phone-link input { font: 600 20px monospace; letter-spacing: .08em; }
+.phone-link input { display: block; width: 100%; max-width: 22rem; margin-top: 6px; padding: 10px; border-radius: 6px; border: 1px solid var(--line); }
+.phone-link button { min-height: 44px; margin: 4px 4px 4px 0; }
+.phone-link button:disabled { opacity: .55; cursor: default; }
+.phone-link [role=status] { font-weight: bold; }
