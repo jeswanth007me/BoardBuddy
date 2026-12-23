@@ -76,3 +76,17 @@ Codex verified the measurement summary against the private evaluation’s saniti
 ## Phase 3A.5 offline audio reliability
 
 Codex, the AI Engineer and the Code Reviewer investigated the checkpoint counters and tested playback with synthetic samples. Codex consulted Google's [Live API reference](https://ai.google.dev/api/live) for interruption and turn completion ordering. No external source was copied. Changes to BoardBuddy’s existing Relay-derived playback function cover sample-frame limits, scheduling failure cleanup and cancellation counts. The existing Apache-2.0 attribution and upstream revision in `static/live-audio.js` are retained. No new dependencies or licenses were added.
+
+## Phase 3B.1 offline phone pairing, 2026-12-23
+
+Codex coordinated the Minimal Change Engineer, AI Engineer and Code Reviewer on the direct phone client, Studio media lifecycle, signaling checks and synthetic regressions. The work builds on BoardBuddy checkpoint `45a3b63` and the previously documented Relay architecture (Apache 2.0, revision `8fa8af479a352459b7d4ca3ec88ff155aded060b`). Connection state stays separate from teaching and inference. No additional external source was copied or adapted.
+
+Codex extended the isolated preview with an opt-in ten-minute duration, local inter-frame and decode timings, and immediate notification of fresh frames to the existing throttled selector. No additional external source was used.
+
+### Local QR pairing
+
+Codex implemented an original browser QR encoder for version 6-L, the authenticated invitation handoff and the pairing lifecycle tests. The preinstalled [qrcode-terminal 0.12.0](https://www.npmjs.com/package/qrcode-terminal/v/0.12.0) (Apache 2.0) served only as an independent test reference. Its version 6-L mask 0 output for a synthetic URL was hashed for a regression fixture. No library source was copied, modified or shipped. Pairing uses no external QR service or new runtime package.
+
+### Restricted camera sessions and native video
+
+Codex added a camera-only session redeemed from the existing QR invitation and a receive-only Studio video transceiver. The phone sends a camera track only after sharing consent. The existing authenticated JPEG data channel remains an explicit fallback. The preview requests 24 FPS and reports observed presentation rate and an estimated delay when the browser supplies capture timestamps. No additional source or dependency was used.

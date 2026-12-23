@@ -103,3 +103,15 @@ The UI measures socket start to setup acknowledgement, first sent PCM to first i
 Set `BOARDBUDDY_LIVE_NO_RESUME=1` and leave the approved choice at primary for the single Gemini 4 Live evaluation. Omitting session resumption from both the grant and client setup prevents the transport from retrying even if it receives a handle. The browser sends numeric timing measurements and fixed cleanup status fields in the authenticated Stop request. The interface displays these measurements locally. Missing measurements mean unobserved events. A local cleanup request cannot establish remote termination.
 
 The optional Stop summary includes only bounded numeric metrics, fixed end categories and cleanup flags. Estimated reply timing uses the last above-threshold microphone frame before the first above-threshold scheduled reply, plus queued and reported output latency. Estimated barge-in measures detected microphone activity during playback to local cancellation. Noise, echo, pauses and output hardware affect these estimates. Scheduled and dropped chunks do not establish audible quality. Verify sound and recall by listening. No samples or transcripts are saved by the lab.
+
+## Phase 3B.1 offline phone and media acceptance, 2026-12-23
+
+The operator accepted the phone connection and media transport milestone after testing on a physical phone and laptop in the private offline preview. All five checks passed.
+
+- Scanning the QR paired the phone without another BoardBuddy password prompt.
+- The preview looked continuous, like a video call.
+- The operator noticed no camera delay.
+- The laptop microphone and phone video worked simultaneously.
+- Disconnecting stopped camera sharing.
+
+These are qualitative observations. No measured frame rate or latency was reported. The test used no Gemini inference and grants no authorization for cloud media or live evaluation.

@@ -5,6 +5,7 @@
   const source = get("source"), frames = get("frames"), selection = get("selection");
   const start = get("start"), stop = get("stop"), voice = get("voice");
   const tone = get("tone"), cut = get("cut"), count = get("count");
+  const duration = document.querySelector('meta[name="offline-minutes"]')?.content === "10" ? 600000 : 120000;
   const csrf = document.querySelector('meta[name="csrf-token"]').content;
   let laptop = null, current = null;
   mic.checked = frames.checked = false;
@@ -54,7 +55,7 @@
     if (laptop) return closeLaptop();
     if (document.hidden) return;
     const request = laptop = {};
-    request.expiry = setTimeout(() => { if (laptop === request) closeLaptop(); }, 120000);
+    request.expiry = setTimeout(() => { if (laptop === request) closeLaptop(); }, duration);
     request.poll = setInterval(async () => {
       if (request.checking || laptop !== request) return;
       request.checking = true;
@@ -115,8 +116,13 @@
     offer(run);
   });
   source.addEventListener("change", () => revoke());
+  // Offer a fresh phone image immediately instead of waiting for the next UI tick.
+  // OfflineFrames still throttles selection and replaces any pending image.
+  window.addEventListener("boardbuddy-phone-frame", () => {
+    if (current?.ready && current.selected === "phone") offer(current);
+  });
   window.addEventListener("boardbuddy-phone-ended", () => {
-    if (current?.selected === "phone") revoke();
+    if (current?.selected === "phone") revoke("Phone disconnected · Pair again and opt in to include frames");
   });
 
   function stopGrant(id) {
@@ -139,6 +145,7 @@
     start.disabled = stop.disabled = frames.disabled = tone.disabled = cut.disabled = true;
     voice.textContent = message;
     count.textContent = "";
+    window.dispatchEvent(new Event("boardbuddy-media-stop"));
   }
 
   async function check(run) {
@@ -167,7 +174,7 @@
     start.disabled = true;
     stop.disabled = false;
     voice.textContent = "Connecting locally · Microphone pending";
-    run.expiry = setTimeout(() => { if (current === run) finish("Test expired · Microphone off"); }, 120000);
+    run.expiry = setTimeout(() => { if (current === run) finish("Test expired · Microphone off"); }, duration);
     try {
       await run.audio.start(bytes => {
         if (current === run && run.ready && mic.checked && run.engine.sendAudio(bytes)) run.chunks++;

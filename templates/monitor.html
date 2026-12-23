@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#f5f4ef">
   <meta name="csrf-token" content="{{ csrf_token() }}">
+  {% if config.OFFLINE_MEDIA %}<meta name="offline-minutes" content="{{ offline_minutes }}">{% endif %}
   <title>BoardBuddy | Studio</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='styles.css') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='camera.css') }}">
@@ -19,6 +20,7 @@
   <link rel="stylesheet" href="/static/live-multimodal.css">
   <link rel="stylesheet" href="/static/phone-link.css">
   <script src="/static/live-frames.js" defer></script>
+  <script src="/static/phone-qr.js" defer></script>
   <script src="/static/phone-link.js" defer></script>
   <script src="/static/live-multimodal.js" defer></script>
   {% else %}
@@ -55,18 +57,29 @@
             <span class="teacher-tag">AI off</span>
           </div>
           <div class="camera-view monitor-view">
+            <video id="paired-video" muted autoplay playsinline hidden aria-label="Live phone camera"></video>
             <img id="paired-image" alt="Direct view from the paired phone" hidden>
             <div class="camera-placeholder" id="paired-placeholder">
               <p>Connect a phone on the same Wi-Fi</p>
-              <span>Open this site’s /camera page on your phone. Sign in and enter the code from this laptop.</span>
+              <span>Choose Connect phone, then scan the QR with your phone’s camera.</span>
             </div>
           </div>
           <div class="phone-link">
-            <button id="pair-start" class="small-button" type="button">Pair phone</button>
+            <button id="pair-start" class="small-button" type="button">Connect phone</button>
             <button id="pair-stop" class="small-button" type="button" disabled>Disconnect phone</button>
-            <output id="pair-code" aria-label="Private pairing code"></output>
+            <canvas id="pair-qr" role="img" aria-label="Scan with your phone camera to open BoardBuddy" hidden></canvas>
+            <details id="pair-manual" hidden>
+              <summary>Can’t scan? Enter a code instead</summary>
+              <p>Open this site’s /camera page on your phone and enter this code.</p>
+              <output id="pair-code" aria-label="Private pairing code"></output>
+            </details>
             <p id="pair-status" role="status">No phone connected</p>
-            <p>Pairing lasts up to two minutes. Only connection details pass through the server. Images go directly to this tab. Select the phone separately to include frames in the offline test.</p>
+            <small id="phone-timing"></small>
+            <details>
+              <summary>Video troubleshooting</summary>
+              <label><input type="checkbox" id="pair-jpeg"> Use JPEG fallback on the next connection (1 FPS)</label>
+            </details>
+            <p>Invitations expire in 2 minutes. The preview lasts up to {{ offline_minutes }} minutes from Connect phone. Only connection details pass through the server. Images go directly to this tab. Select the phone separately to include frames in the offline test.</p>
           </div>
           {% else %}
           <div class="panel-top-row">

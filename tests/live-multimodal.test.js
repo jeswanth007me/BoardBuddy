@@ -4,24 +4,28 @@ const vm = require("node:vm");
 const { readFileSync } = require("node:fs");
 const script = readFileSync(require.resolve("../static/live-multimodal.js"), "utf8");
 
-function studio({ expired = false, delay = false } = {}) {
+function studio({ minutes = "2", expired = false, delay = false } = {}) {
   const el = () => ({ addEventListener(name, fn) { this[name] = fn; } });
   const elements = {};
   const get = id => elements[id] ||= el();
+  get('meta[name="offline-minutes"]').content = minutes;
   get("video").play = async () => {};
   const track = { stop() { this.stopped = true; } };
   const stream = { getTracks: () => [track], getVideoTracks: () => [track] };
   const phone = { dataset: { frameId: "1" } };
-  const window = { ...el(), boardBuddyPhoneSource: () => phone };
+  const window = {
+    ...el(), boardBuddyPhoneSource: () => phone,
+    dispatchEvent(event) { this[event.type]?.(event); },
+  };
   const document = { ...el(), querySelector: sel => get(sel.replace("#local-", "")) };
   let grant;
   const permission = new Promise(resolve => { grant = () => resolve(stream); });
   const timers = new Map();
   const audio = {}, engine = {}, offered = [], posts = [];
   vm.runInNewContext(script, {
-    document, window, AbortSignal,
+    document, window, AbortSignal, Event,
     setInterval(fn, ms) { timers.set(ms, fn); return ms; },
-    clearInterval(ms) { timers.delete(ms); }, setTimeout() {}, clearTimeout() {},
+    clearInterval(ms) { timers.delete(ms); }, setTimeout(fn, ms) { timers.set(ms, fn); return ms; }, clearTimeout(ms) { timers.delete(ms); },
     navigator: { mediaDevices: { getUserMedia(opts) {
       assert.equal(opts.audio, false);
       assert.equal(opts.video, true);
@@ -128,4 +132,59 @@ test("preview-only session loss or late camera permission releases tracks", asyn
   await pending;
   assert.ok(late.track.stopped);
   assert.equal(late.get("video").srcObject, null);
+});
+
+test("phone loss revokes frame inclusion while audio continues until Stop ends pairing", async () => {
+  const s = studio();
+  let stops = 0;
+  s.window.addEventListener("boardbuddy-media-stop", () => stops++);
+  await s.start();
+  const tick = s.timers.get(1000);
+  s.select("phone");
+  s.audio.send();
+  tick();
+  assert.equal(s.get("count").textContent, "1 audio chunks · 1 selected frames");
+  s.window["boardbuddy-phone-ended"]();
+  s.phone.dataset.frameId = "2";
+  s.audio.send();
+  tick();
+  assert.equal(s.get("count").textContent, "2 audio chunks · 1 selected frames");
+  assert.equal(stops, 0);
+  assert.ok(!s.audio.stopped && !s.engine.allowed);
+  s.select("phone");
+  assert.equal(s.offered.length, 2);
+  s.get("stop").click();
+  assert.equal(stops, 1);
+  assert.ok(s.audio.stopped && !s.engine.allowed);
+});
+
+test("revoking microphone consent stops phone sharing and invalidates pending ticks", async () => {
+  const s = studio();
+  await s.start();
+  const tick = s.timers.get(1000);
+  s.select("phone");
+  let stopped = false;
+  s.window.addEventListener("boardbuddy-media-stop", () => { stopped = true; });
+  s.get("mic").checked = false;
+  s.get("mic").change();
+  s.phone.dataset.frameId = "2";
+  tick();
+  assert.equal(s.offered.length, 1);
+  assert.ok(stopped && s.audio.stopped && s.engine.stopped && !s.engine.allowed);
+  assert.equal(s.timers.size, 0);
+});
+
+test("extended preview offers new phone frames immediately and expires with cleanup", async () => {
+  const s = studio({ minutes: "10" });
+  await s.start();
+  s.select("phone");
+  s.phone.dataset.frameId = "2";
+  s.window["boardbuddy-phone-frame"]();
+  assert.equal(s.offered.length, 2);
+  s.timers.get(1000)();
+  assert.equal(s.offered.length, 2);
+  s.timers.get(600000)();
+  assert.ok(s.audio.stopped && s.engine.stopped && !s.engine.allowed);
+  s.window["boardbuddy-phone-frame"]();
+  assert.equal(s.offered.length, 2);
 });

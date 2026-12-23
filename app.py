@@ -46,6 +46,7 @@ app.config.update(
     LIVE_EVALUATION=os.getenv("BOARDBUDDY_LIVE_EVALUATION") == "1",
     LIVE_PREFLIGHT=os.getenv("BOARDBUDDY_LIVE_PREFLIGHT") == "1",
     OFFLINE_MEDIA=os.getenv("BOARDBUDDY_OFFLINE_MEDIA") == "1",
+    OFFLINE_MINUTES=10 if os.getenv("BOARDBUDDY_OFFLINE_MINUTES") == "10" else 2,
     LIVE_MOCK=os.environ.get("BOARDBUDDY_LIVE_MOCK") == "1",
     SESSION_COOKIE_HTTPONLY=True,
     SESSION_COOKIE_SECURE=True,
@@ -181,10 +182,22 @@ def request_is_authenticated():
     return session.get("authenticated") is True
 
 
+def phone_access():
+    # A QR session is never a general login, even during an active stream.
+    if not app.config["OFFLINE_MEDIA"]:
+        return False
+    if request.endpoint == "offline_redeem":
+        return bool(session.get("phone_invite"))
+    if request.endpoint == "camera" and session.get("phone_invite"):
+        return True
+    return bool(session.get("phone_room")) and request.endpoint in {
+        "offline_presence", "offline_link", "logout"}
+
+
 def login_required(view):
     @wraps(view)
     def wrapped(*args, **kwargs):
-        if not request_is_authenticated():
+        if not request_is_authenticated() and not phone_access():
             if request.path.startswith("/api/"):
                 return jsonify({"error": "Authentication required."}), 401
             return redirect(url_for("login", next=request.path))
@@ -232,6 +245,7 @@ def record_login_failure(client_ip, now=None):
 @app.context_processor
 def inject_csrf_token():
     return {
+        "offline_minutes": app.config["OFFLINE_MINUTES"],
         "csrf_token": csrf_token,
         "cloud_images": app.config["IMAGE_PROVIDER"] == "gemini",
         "ollama_model": MODEL,
@@ -327,7 +341,7 @@ def enforce_csrf():
     if request.method not in {"POST", "PUT", "PATCH", "DELETE"}:
         return None
     lab = request.endpoint == "live_evaluation"
-    if request.endpoint != "login" and not request_is_authenticated():
+    if request.endpoint != "login" and not request_is_authenticated() and not phone_access():
         if lab:
             return lab_error("authentication", 401)
         if request.path.startswith("/api/"):
@@ -347,7 +361,7 @@ def enforce_csrf():
 
 
 EVALUATION = live.Evaluation()
-PHONE_LINKS = PhoneLinks()
+PHONE_LINKS = PhoneLinks(seconds=app.config["OFFLINE_MINUTES"] * 60)
 
 
 @app.before_request
@@ -358,9 +372,16 @@ def isolate_offline_media():
             or app.config["DEBUG"] or app.config["IMAGE_PROVIDER"] != "ollama"
             or "GEMINI_API_KEY" in os.environ or "BOARDBUDDY_LIVE_APPROVED" in os.environ):
         abort(403)
+    # Strip the invitation before rendering. A scanner or GET alone cannot consume it.
+    if request.endpoint == "camera" and request.method == "GET" and "invite" in request.args:
+        invitations = request.args.getlist("invite")
+        if len(invitations) != 1 or not re.fullmatch("[0-9a-f]{32}", invitations[0]):
+            abort(400)
+        session["phone_invite"] = invitations[0]
+        return redirect(url_for("camera"))
     # In Codespaces even the ordinary frame relay would upload images to a remote host.
     if request.path.startswith("/api/") and request.endpoint not in {
-            "offline_link", "offline_presence", "live_session", "health", "get_projects", "experiment_plan",
+            "offline_redeem", "offline_link", "offline_presence", "live_session", "health", "get_projects", "experiment_plan",
             "student_intention", "get_inventory", "add_inventory", "update_inventory_item",
             "delete_inventory_item", "clear_inventory"}:
         abort(403)
@@ -401,6 +422,7 @@ def add_security_headers(response):
                 "default-src 'self'; connect-src 'self'; media-src 'none'; worker-src 'none'; "
                 "frame-ancestors 'none'; form-action 'self'; object-src 'none'; base-uri 'none'")
     if app.config["OFFLINE_MEDIA"]:
+        response.headers["Referrer-Policy"] = "no-referrer"
         microphone = "(self)" if request.endpoint == "monitor" else "()"
         camera_policy = "(self)" if request.endpoint in ("camera", "monitor") else "()"
         response.headers["Permissions-Policy"] = (
@@ -546,13 +568,40 @@ def student_intention():
 @app.get("/camera")
 @login_required
 def camera():
-    return render_template("offline_phone.html" if app.config["OFFLINE_MEDIA"] else "camera.html")
+    if app.config["OFFLINE_MEDIA"]:
+        pending = bool(session.get("phone_invite"))
+        return render_template("offline_phone.html", pending=pending)
+    return render_template("camera.html")
+
+
+@app.post("/api/offline/redeem")
+@login_required
+def offline_redeem():
+    if not app.config["OFFLINE_MEDIA"] or not session.get("phone_invite"):
+        abort(403)
+    if (not request.is_json or not request.content_length or request.content_length > 64
+            or request.get_json(silent=True) != {}):
+        abort(400)
+    invite = session.pop("phone_invite")
+    # Check ownership before rotating the session so Studio cannot pair to itself.
+    result = PHONE_LINKS.exchange(session.sid, {"action": "claim", "invite": invite})
+    if result is None:
+        return jsonify(error="Invitation unavailable."), 403
+    previous = session.sid
+    session.clear()
+    app.session_interface.regenerate(session)
+    if not PHONE_LINKS.transfer_reservation(result["code"], previous, session.sid):
+        abort(403)
+    session["phone_room"] = result["code"]
+    return jsonify(**result, csrf=csrf_token())
 
 
 @app.get("/api/offline/presence")
 @login_required
 def offline_presence():
     if not app.config["OFFLINE_MEDIA"]:
+        abort(403)
+    if session.get("phone_room") and not PHONE_LINKS.active(session["phone_room"], session.sid):
         abort(403)
     return jsonify(active=True)
 
@@ -565,7 +614,13 @@ def offline_link():
     if not request.is_json or not request.content_length or request.content_length > 12288:
         abort(400)
     try:
-        result = PHONE_LINKS.exchange(session.sid, request.get_json(silent=True))
+        data = request.get_json(silent=True)
+        if session.get("phone_room"):
+            if (not isinstance(data, dict) or data.get("code") != session["phone_room"]
+                    or data.get("action") not in ("join", "answer", "poll", "close")
+                    or not PHONE_LINKS.active(session["phone_room"], session.sid)):
+                abort(403)
+        result = PHONE_LINKS.exchange(session.sid, data)
     except RecursionError:
         abort(400)
     if result is None:
@@ -1671,12 +1726,13 @@ def live_session():
             return jsonify(error="Explicit media choices required."), 400
         if current and current["expires"] > now:
             return jsonify(error="A local test is already running."), 409
+        seconds = app.config["OFFLINE_MINUTES"] * 60 if app.config["OFFLINE_MEDIA"] else LIVE_MOCK_SECONDS
         session["live_mock"] = {
-            "id": secrets.token_urlsafe(24), "expires": now + LIVE_MOCK_SECONDS,
+            "id": secrets.token_urlsafe(24), "expires": now + seconds,
             "camera": data["camera"],
         }
         return jsonify(id=session["live_mock"]["id"], transport="mock",
-                       model="gemini-3.1-flash-live-preview", seconds=LIVE_MOCK_SECONDS,
+                       model="gemini-3.1-flash-live-preview", seconds=seconds,
                        camera=data["camera"], microphone=True)
 
     if set(data) != {"action", "id"} or data["action"] not in ("check", "stop", "remove_camera"):
