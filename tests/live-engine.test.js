@@ -151,3 +151,18 @@ test("non-audio parts and input congestion do not block speech or replay skipped
   assert.deepEqual(JSON.parse(sent[1]), { realtimeInput: { audio: { mimeType: "audio/pcm;rate=16000", data: "AQI=" } } });
   engine.stop();
 });
+
+test("Relay-style audio fields preserve PCM validation and interruption suppression", async () => {
+  const { engine, events, transport } = fixture();
+  const ready = engine.start("mock");
+  transport.receive({ setupComplete: {} });
+  await ready;
+  const parts = [
+    { inline_data: { mime_type: "image/jpeg", data: "ignored" } },
+    { inline_data: { mime_type: "audio/pcm;rate=24000", data: "AQI=" } },
+  ];
+  transport.receive({ serverContent: { modelTurn: { parts } } });
+  transport.receive({ serverContent: { interrupted: true, modelTurn: { parts } } });
+  assert.deepEqual(events, [pcm, "interrupt"]);
+  engine.stop();
+});

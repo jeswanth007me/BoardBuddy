@@ -74,8 +74,11 @@ class LiveEngine {
             if (!Array.isArray(parts) || parts.length > 64) return fail();
             for (const part of parts) {
               if (this.session !== session) break;
-              const blob = part.inlineData;
-              if (!blob || blob.mimeType !== "audio/pcm;rate=24000") continue;
+              // Relay useLiveBridge.handleEvent (Apache-2.0), adapted for strict PCM,
+              // no transcript storage and BoardBuddy's interruption boundary.
+              const blob = part.inlineData || part.inline_data;
+              const mime = blob?.mimeType || blob?.mime_type;
+              if (mime !== "audio/pcm;rate=24000") continue;
               // At most one second of mono PCM per encoded part.
               if (typeof blob.data !== "string" || blob.data.length > 64000) return fail();
               if (session.interrupted) {
@@ -116,7 +119,14 @@ class LiveEngine {
     if (!this.session?.ready || !this.session.offline || typeof this.onFrame !== "function" ||
         typeof OfflineFrames === "undefined") return false;
     this.#frames ??= new OfflineFrames();
-    this.#frames.allow(this.session.transport, this.onFrame);
+    const session = this.session;
+    // Relay useLiveBridge.sendFrame, adapted for the in-browser mock only.
+    // Keep the bounded JPEG binary. No FileReader, socket or provider grant.
+    this.#frames.allow(session.transport, jpeg => {
+      if (this.session !== session || !session.ready || !session.offline) return;
+      session.transport.send({ type: "image", data: jpeg, mimeType: "image/jpeg" });
+      this.onFrame(jpeg);
+    });
     return true;
   }
 

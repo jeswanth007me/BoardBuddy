@@ -46,8 +46,13 @@ const imageWorkflow = (() => {
     return true;
   }
 
-  async function submit(file) {
+  async function submit(file, check = null) {
     const form = new FormData();
+    if (check !== null) {
+      if (cloud) throw new Error("Part checks require the local provider.");
+      if (check.identify) form.append("identify_part", "1");
+      else form.append("kit_project", check.project);
+    }
     if (cloud) {
       if (reviewing) throw new Error("An image review is already in progress.");
       reviewing = true;

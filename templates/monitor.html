@@ -123,6 +123,10 @@
             </div>
           </div>
 
+          {% if not cloud_images %}
+          <button type="button" class="small-button" id="identify-part">Identify one part</button>
+          <p id="part-result" role="status"></p>
+          {% endif %}
           <details>
             <summary>Camera privacy</summary>
             {% include "image_privacy.html" %}
@@ -170,9 +174,14 @@
                   <strong id="step-viewer-title"></strong>
                   <div class="step-btn-group">
                     <button type="button" class="step-nav-btn" id="prev-step-btn" title="Previous step">&larr; Prev</button>
+                    <button type="button" class="step-nav-btn" id="review-step-btn" aria-pressed="false">Review later</button>
                     <button type="button" class="step-nav-btn" id="next-step-btn" title="Next step">Next &rarr;</button>
                   </div>
                 </div>
+                {% if not config.OFFLINE_MEDIA and not cloud_images %}
+                <button type="button" class="small-button" id="kit-check">Check parts in this frame</button>
+                <p id="kit-result" role="status"></p>
+                {% endif %}
                 <p class="step-instruction-body" id="step-instruction-text" aria-live="polite"></p>
                 <div class="step-safety-callout">
                   <span class="safety-icon-callout">⚠️</span>

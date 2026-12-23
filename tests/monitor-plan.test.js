@@ -7,6 +7,13 @@ const source = readFileSync(require.resolve("../static/monitor.js"), "utf8");
 function monitor() {
   const messages = [];
   const controls = {
+    "#review-step-btn": {
+      addEventListener(event, fn) { this[event] = fn; },
+      setAttribute(key, value) { this[key] = value; },
+    },
+    "#kit-result": {}, "#part-result": {},
+    "#kit-check": { addEventListener(event, fn) { this[event] = fn; } },
+    "#identify-part": { addEventListener(event, fn) { this[event] = fn; } },
     "#studio-tools": { querySelectorAll: () => [controls["#studio-progress"]] },
     "#studio-progress": {}, "#goal-label": {}, "#goal-action": {},
     "#next-step-btn": { addEventListener(event, fn) { this[event] = fn; } },
@@ -117,4 +124,66 @@ test("shared diagrams only render reviewed templates and never claim wiring veri
     assert.match(context.generateCircuitSvg(id, { confirmedCount: 2, total: 2 }), /KEEP POWER OFF/);
   }
   assert.equal(context.generateCircuitSvg("<script>", {}), "");
+});
+
+test("student requeues a step explicitly, can undo, and leaving clears review", async () => {
+  const { controls, change, context } = monitor();
+  const review = controls["#review-step-btn"], next = controls["#next-step-btn"];
+  await change("light");
+  review.click();
+  assert.equal(review["aria-pressed"], "true");
+  assert.equal(vm.runInContext("currentStepIndex", context), 1);
+  review.click();
+  assert.equal(review["aria-pressed"], "false");
+  review.click();
+  next.click();
+  assert.equal(next.textContent, "Review step 1");
+  next.click();
+  assert.equal(controls["#step-instruction-text"].textContent, "Inspect");
+  assert.ok(next.disabled);
+  await change(null);
+  await change("light");
+  next.click();
+  assert.ok(next.disabled);
+});
+
+test("kit check selects one frame and stale results cannot follow a changed project", async () => {
+  const { controls, change, context } = monitor();
+  await change("light");
+  const check = controls["#kit-check"], result = controls["#kit-result"];
+  let release;
+  context.imageWorkflow.cloud = false;
+  context.imageWorkflow.submit = async (frame, check) => {
+    assert.equal(frame, "first");
+    assert.equal(check.project, "light");
+    return new Promise(resolve => { release = resolve; });
+  };
+  await check.click();
+  assert.match(result.textContent, /Turn the camera on/);
+  vm.runInContext('currentRelayState = "live"; displayedFrame = "first"', context);
+  const pending = check.click();
+  assert.ok(check.disabled);
+  await change(null);
+  release(Response.json({ project_id: "light", kit: { parts: [{ name: "LED", status: "missing" }] } }));
+  await pending;
+  assert.equal(result.textContent, "");
+  assert.equal(check.disabled, false);
+});
+
+test("photo check reports uncertainty while keeping the inventory unchanged", async () => {
+  const { controls, change, context } = monitor();
+  await change("light");
+  context.imageWorkflow.cloud = false;
+  vm.runInContext('currentRelayState = "live"; displayedFrame = "frame"', context);
+  context.imageWorkflow.submit = async () => Response.json({
+    project_id: "light", kit: { parts: [{ name: "LED", status: "unsure" }], ready: true },
+  });
+  await controls["#kit-check"].click();
+  assert.match(controls["#kit-result"].textContent, /Check more closely · LED/);
+  assert.equal(vm.runInContext("inventory.length", context), 0);
+  context.imageWorkflow.submit = async () => Response.json({
+    part: { name: "LDR", purpose: "Light sensor", tip: "Check markings" },
+  });
+  await controls["#identify-part"].click();
+  assert.match(controls["#part-result"].textContent, /Possible match · LDR/);
 });

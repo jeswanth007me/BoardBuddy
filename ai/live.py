@@ -8,6 +8,8 @@ from datetime import datetime, timedelta, timezone
 
 import requests
 
+from .relay_teacher import VOICE
+
 
 PRIMARY = "gemini-4-live"
 FALLBACK = "gemini-3.1-flash-live-preview"
@@ -70,7 +72,8 @@ def setup_for(model):
             "You are BoardBuddy, a concise electronics teacher in an audio-only evaluation. "
             "Explain concepts only. Do not give assembly or wiring instructions. "
             "Defer to the explicitly accepted Studio plan. You cannot see the bench. "
-            "Never claim completion, verified hardware, connections or electrical safety."
+            "Never claim completion, verified hardware, connections or electrical safety.\n"
+            f"{VOICE}"
         )}]},
         "realtimeInputConfig": {"automaticActivityDetection": {"disabled": False},
                                 "activityHandling": "START_OF_ACTIVITY_INTERRUPTS"},

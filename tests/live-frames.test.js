@@ -153,3 +153,34 @@ test("provider options cannot enable camera delivery", async () => {
   assert.equal(f.draws.length, 0);
   f.engine.stop();
 });
+
+test("a video with dimensions but no current pixels is never sampled", async () => {
+  const f = fixture();
+  await assert.rejects(f.encodeLiveFrame({ ...image(3), readyState: 1 }), /Frame unavailable/);
+  assert.equal(f.draws.length, 0);
+});
+
+test("Relay image events share the local mock with audio only during camera consent", async () => {
+  const f = fixture(), engine = f.engine;
+  await engine.start("mock");
+  const kinds = [];
+  engine.session.transport.send = event => {
+    if (event.type === "image") {
+      assert.equal(event.mimeType, "image/jpeg");
+      assert.ok(event.data instanceof Blob);
+      kinds.push("image");
+    } else if (event.realtimeInput.audio) kinds.push("audio");
+  };
+  engine.allowFrames();
+  engine.offerFrame(image(1));
+  f.tick();
+  engine.sendAudio(Uint8Array.of(1, 2));
+  await f.finish(1);
+  engine.offerFrame(image(2));
+  f.tick(1000);
+  engine.revokeFrames();
+  await f.finish(2);
+  engine.sendAudio(Uint8Array.of(3, 4));
+  assert.deepEqual(kinds, ["audio", "image", "audio"]);
+  engine.stop();
+});

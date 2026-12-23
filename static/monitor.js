@@ -334,6 +334,65 @@ function partMatch(requiredAliases, itemName) {
 
 let planRequest = 0;
 let planVersion = 0;
+const kitCheck = document.querySelector("#kit-check");
+const kitResult = document.querySelector("#kit-result");
+const identifyPart = document.querySelector("#identify-part");
+const partResult = document.querySelector("#part-result");
+const reviewStep = document.querySelector("#review-step-btn");
+let queue = [], pos = 0;
+
+// Relay LiveTutorView.KitCheck (Apache-2.0). Freeze the existing JPEG, do
+// not recapture or schedule another scan. Observations never confirm inventory.
+async function checkPhoto(identify) {
+  const button = identify ? identifyPart : kitCheck;
+  const output = identify ? partResult : kitResult;
+  if (!button || !output || imageWorkflow.cloud || (!identify && !activeProjectId) || button.disabled) return;
+  if (!displayedFrame || currentRelayState !== "live") {
+    output.textContent = "Turn the camera on and point it at your parts, then run the check.";
+    return;
+  }
+  if (autoAnalyzeInFlight || chatInFlight) {
+    output.textContent = "Wait for the current scan or answer to finish.";
+    return;
+  }
+  const version = planVersion, project = activeProjectId, frame = displayedFrame;
+  button.disabled = true;
+  output.textContent = "Checking the selected frame…";
+  lastAnalysisTime = Date.now();
+  autoAnalyzeInFlight = true;
+  try {
+    const response = await imageWorkflow.submit(frame, { identify, project });
+    const result = await response.json();
+    if (version !== planVersion) return;
+    if (!response.ok) throw Error();
+    if (identify) {
+      const part = result.part;
+      output.textContent = [
+        "Possible match · " + part.name + (part.value ? " (" + part.value + ")" : "") + ".",
+        part.purpose, part.tip, "Confirm the markings before use.",
+      ].filter(Boolean).join(" ");
+      return;
+    }
+    if (result.project_id !== project) throw Error();
+    const parts = result.kit.parts;
+    const presentCount = parts.filter(p => p.status === "present").length;
+    const unseen = parts.filter(p => p.status === "missing").map(p => p.name);
+    const unsure = parts.filter(p => p.status === "unsure").map(p => p.name);
+    output.textContent = [
+      "Photo estimate · " + presentCount + " of " + parts.length + " part types visible.",
+      unseen.length ? "Not visible here · " + unseen.join(", ") + "." : "",
+      unsure.length ? "Check more closely · " + unsure.join(", ") + "." : "",
+      "Confirm parts, ratings and quantities yourself. Wiring and safety are unverified.",
+    ].filter(Boolean).join(" ");
+  } catch {
+    if (version === planVersion) output.textContent = "Couldn’t check this frame. Check the plan and try again.";
+  } finally {
+    autoAnalyzeInFlight = false;
+    button.disabled = false;
+  }
+}
+kitCheck?.addEventListener("click", () => checkPhoto(false));
+identifyPart?.addEventListener("click", () => checkPhoto(true));
 
 async function loadProjects() {
   const request = ++planRequest;
@@ -369,7 +428,11 @@ async function loadProjects() {
     planVersion++;
     if (chatFeed) chatFeed.querySelectorAll(".chat-msg").forEach(msg => msg.remove());
     activeProjectId = nextId;
+    queue = accepted ? accepted.steps.map((_, i) => i) : [];
+    pos = 0;
     currentStepIndex = accepted ? 1 : null;
+    if (kitResult) kitResult.textContent = "";
+    if (partResult) partResult.textContent = "";
     if (netlist) netlist.open = false;
     studioTools?.querySelectorAll("details").forEach(panel => panel.open = false);
   }
@@ -493,8 +556,18 @@ function renderAssistantContext() {
   const safetyNote = safetyRules[(currentStepIndex - 1) % safetyRules.length] || "Disconnect all power before wiring.";
   if (stepSafetyText) stepSafetyText.textContent = safetyNote;
 
-  if (prevStepBtn) prevStepBtn.disabled = currentStepIndex <= 1;
-  if (nextStepBtn) nextStepBtn.disabled = currentStepIndex >= steps.length;
+  if (prevStepBtn) prevStepBtn.disabled = pos === 0;
+  if (nextStepBtn) {
+    nextStepBtn.disabled = pos + 1 >= queue.length;
+    nextStepBtn.textContent = !nextStepBtn.disabled && pos + 1 >= steps.length
+      ? "Review step " + (queue[pos + 1] + 1) : "Next →";
+  }
+  if (reviewStep) {
+    reviewStep.hidden = pos >= steps.length - 1;
+    const queued = queue.slice(steps.length).includes(queue[pos]);
+    reviewStep.setAttribute("aria-pressed", String(queued));
+    reviewStep.textContent = queued ? "Remove from review" : "Review later";
+  }
 
   // Render Circuit & Pinout Netlist
   renderMonitorCircuit(project, partsStatus, confirmedCount, total);
@@ -762,18 +835,30 @@ function initAssistantPanel() {
 
   if (prevStepBtn) {
     prevStepBtn.addEventListener("click", () => {
-      if (currentStepIndex > 1) {
-        currentStepIndex -= 1;
+      if (pos > 0) {
+        currentStepIndex = queue[--pos] + 1;
         renderAssistantContext();
       }
     });
   }
 
+  // Relay LessonRunner.handleContinue (Apache-2.0), student-selected
+  // requeue only. Viewing a step never marks physical work complete.
+  reviewStep?.addEventListener("click", () => {
+    const project = projects.find(p => p.id === activeProjectId);
+    if (!project || pos >= project.steps.length - 1) return;
+    const idx = queue[pos];
+    const queued = queue.indexOf(idx, project.steps.length);
+    if (queued < 0) queue = [...queue, idx];
+    else queue.splice(queued, 1);
+    renderAssistantContext();
+  });
+
   if (nextStepBtn) {
     nextStepBtn.addEventListener("click", () => {
       const project = projects.find((p) => p.id === activeProjectId);
-      if (project && currentStepIndex < (project.steps || []).length) {
-        currentStepIndex += 1;
+      if (project && pos + 1 < queue.length) {
+        currentStepIndex = queue[++pos] + 1;
         renderAssistantContext();
       }
     });

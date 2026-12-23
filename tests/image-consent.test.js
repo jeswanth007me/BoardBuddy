@@ -168,3 +168,16 @@ test("Studio disables frame review when an earlier live feed goes stale", async 
   await context.performAnalysis("manual");
   assert.equal(submitted, false);
 });
+
+test("project and component checks are explicitly local only", async () => {
+  const cloud = setup(), local = setup("ollama");
+  const frame = new Blob(["fixture"], { type: "image/jpeg" });
+  for (const check of [{ project: "led-blinker" }, { identify: true }]) {
+    await assert.rejects(cloud.workflow.submit(frame, check), /local provider/);
+    await local.workflow.submit(frame, check);
+  }
+  assert.equal(cloud.requests.length, 0);
+  assert.equal(local.requests[0].body.get("kit_project"), "led-blinker");
+  assert.equal(local.requests[1].body.get("identify_part"), "1");
+  assert.equal(local.requests[1].body.has("kit_project"), false);
+});

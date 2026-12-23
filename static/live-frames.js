@@ -48,12 +48,17 @@ async function encodeLiveFrame(source) {
   const width = source.videoWidth ?? source.naturalWidth ?? source.width;
   const height = source.videoHeight ?? source.naturalHeight ?? source.height;
   if (!width || !height) throw Error("Frame unavailable");
+  // Relay useLiveBridge.grabFrame (Apache-2.0), adapted for bounded JPEGs,
+  // portrait inputs and a private per-encoding canvas instead of base64.
+  if (source.readyState != null && source.readyState < 2) throw Error("Frame unavailable");
   const scale = Math.min(1, 480 / Math.max(width, height));
   const canvas = document.createElement("canvas");
   canvas.width = Math.max(1, Math.round(width * scale));
   canvas.height = Math.max(1, Math.round(height * scale));
   try {
-    canvas.getContext("2d").drawImage(source, 0, 0, canvas.width, canvas.height);
+    const ctx = canvas.getContext("2d");
+    if (!ctx) throw Error("Frame unavailable");
+    ctx.drawImage(source, 0, 0, canvas.width, canvas.height);
     const blob = await new Promise(resolve => canvas.toBlob(resolve, "image/jpeg", 0.65));
     if (blob?.type !== "image/jpeg" || blob.size > 128 * 1024) throw Error("Encoding failed");
     const parts = liveJpegParts(new Uint8Array(await blob.arrayBuffer()), true);
