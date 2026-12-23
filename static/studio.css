@@ -14,8 +14,11 @@
 .studio .command-panel { padding: clamp(14px, 1.6vw, 24px); border-radius: 14px; overflow-wrap: anywhere; }
 .studio .command-panel > a { margin: 12px 0; align-self: start; }
 .studio .panel-heading { font-size: 24px; font-weight: normal; }
-.studio .monitor-view { min-height: 300px; background: #192824; }
-.studio .camera-placeholder { max-width: 390px; gap: 10px; }
+.studio .monitor-view { min-height: clamp(340px, 52vh, 620px); background: #192824; }
+.studio .monitor-view img, .studio .monitor-view video {
+  display: block; width: 100%; height: 100%; max-height: 620px; object-fit: contain;
+}
+.studio .camera-placeholder { max-width: 420px; gap: 12px; }
 .studio .camera-placeholder svg { color: #a5e4c9; }
 .studio .camera-placeholder a { color: #ace8d2; }
 .studio .camera-message, .studio .monitor-action-status, .studio .privacy-note,
@@ -29,7 +32,7 @@
 .studio summary:hover, .studio details[open] > summary { color: var(--green); }
 .studio .quick-inv-pills { margin-bottom: 10px; }
 .studio .teacher-tag { color: var(--green); font-weight: bold; }
-.studio .chat-feed { height: clamp(230px, 38vh, 430px); background: #f4f8f5; }
+.studio .chat-feed { height: clamp(260px, 44vh, 520px); background: #f4f8f5; }
 .studio .chat-bubble, .studio .teacher-greeting, .studio .step-instruction-body { font-size: 15px; }
 .studio .chat-input-bar { margin-top: 10px; }
 .studio .chat-text-input { min-width: 0; font-size: 16px; }
@@ -53,3 +56,30 @@
 #live-test label { display: block; margin-bottom: 10px; }
 #live-test button:disabled { opacity: .55; cursor: default; }
 #live-status { font-weight: bold; margin-bottom: 0; }
+
+/* AI state chip — ready for live-multimodal.js to add via data-state attribute */
+.ai-state-chip {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 4px 10px; border-radius: 999px;
+  font-size: 11px; font-weight: 700; color: white;
+  white-space: nowrap;
+}
+.ai-state-chip[data-state="listening"] { background: var(--blue); }
+.ai-state-chip[data-state="thinking"] { background: #d4a017; color: #212121; }
+.ai-state-chip[data-state="speaking"] { background: var(--green); }
+.ai-state-chip[data-state="disconnected"] { background: #6e6e6e; }
+@media (prefers-reduced-motion: no-preference) {
+  .ai-state-chip { transition: background .2s ease, color .2s ease; }
+}
+.ai-state-chip::before {
+  content: ""; width: 7px; height: 7px; border-radius: 50%;
+  background: currentColor; opacity: .9;
+}
+.ai-state-chip[data-state="listening"]::before {
+  animation: ai-pulse 1.4s ease-in-out infinite;
+}
+@keyframes ai-pulse { 0%, 100% { opacity: .9; } 50% { opacity: .3; } }
+
+/* Calmer panel visual weight */
+.studio .command-panel { box-shadow: 0 2px 12px #263b2c08; }
+.studio .command-panel:hover { box-shadow: 0 4px 20px #263b2c0c; }

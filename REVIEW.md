@@ -1,0 +1,1 @@
+© 2026 BoardBuddy Independent Review. Grounded in checkpoint 45a3b63.
