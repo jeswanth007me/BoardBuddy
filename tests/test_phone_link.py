@@ -217,6 +217,44 @@ class OfflinePhoneTests(unittest.TestCase):
                 self.assertEqual(response.json["csrf"], session["csrf_token"])
         return response
 
+    def test_late_resource_with_retired_cookie_cannot_erase_rotated_phone_session(self):
+        origin = "https://localhost"
+        room = self.send(self.studio, "create", offer=SDP).json
+        phone = app.app.test_client()
+        phone.get("/camera?invite=" + room["invite"], base_url=origin, follow_redirects=True)
+        name = app.app.config["SESSION_COOKIE_NAME"]
+        old = phone.get_cookie(name).value
+        with phone.session_transaction(base_url=origin) as session:
+            csrf = session["csrf_token"]
+        result = phone.post("/api/offline/redeem", base_url=origin, json={},
+                            headers={"X-CSRF-Token": csrf})
+        self.assertEqual(result.status_code, 200)
+        cookie = phone.get_cookie(name)
+        self.assertTrue(cookie.value != old and cookie.secure and cookie.http_only)
+        self.assertTrue(cookie.origin_only and cookie.path == "/" and cookie.same_site == "Lax")
+        presence = phone.get("/api/offline/presence", base_url=origin)
+        self.assertEqual(presence.status_code, 200)
+        self.assertTrue(presence.json["camera_only"])
+
+        # The browser dispatched this GET before redemption. Flask processes
+        # it after rotation, and its response lands in the same cookie jar.
+        original = app.app.wsgi_app
+        def delayed(environ, respond):
+            environ["HTTP_COOKIE"] = name + "=" + old
+            return original(environ, respond)
+        with patch.object(app.app, "wsgi_app", delayed):
+            late = phone.get("/favicon.ico", base_url=origin)
+        presence = phone.get("/api/offline/presence", base_url=origin)
+        self.assertEqual(presence.status_code, 200)
+        self.assertTrue(presence.json["camera_only"])
+        self.assertNotIn("Set-Cookie", late.headers)
+        self.assertTrue(phone.get_cookie(name).value == cookie.value)
+        with patch.object(app.app, "wsgi_app", delayed):
+            self.assertEqual(phone.get("/api/offline/presence", base_url=origin).status_code, 401)
+        self.assertEqual(phone.post("/api/offline/link", base_url=origin,
+                                    headers={"X-CSRF-Token": result.json["csrf"]},
+                                    json=dict(action="join", code=room["code"])).status_code, 200)
+
     def test_passwordless_camera_is_scoped_and_single_use(self):
         room = self.send(self.studio, "create", offer=SDP).json
         client = app.app.test_client()
@@ -252,6 +290,34 @@ class OfflinePhoneTests(unittest.TestCase):
         client.get("/camera?invite=" + room["invite"], base_url="https://localhost", follow_redirects=True)
         self.assertEqual(client.post("/api/offline/redeem", base_url="https://localhost", json={}).status_code, 400)
         self.assertEqual(self.scan(app.app.test_client(), room["invite"]).status_code, 200)
+
+    def test_late_qr_join_survives_original_invitation_deadline_with_heartbeats(self):
+        origin = "https://localhost"
+        video = SDP.replace("application 9 UDP/DTLS/SCTP webrtc-datachannel",
+                            "video 9 UDP/TLS/RTP/SAVPF 96 97") + "a=recvonly\r\n"
+        with patch("phone_link.time") as timer:
+            clock = timer.monotonic
+            clock.return_value = 0
+            room = self.send(self.studio, "create", offer=video).json
+            code = room["code"]
+            for second in range(2, 111, 2):
+                clock.return_value = second
+                self.assertTrue(self.send(self.studio, "poll", code=code).json["active"])
+            phone = app.app.test_client()
+            token = self.scan(phone, room["invite"]).json["csrf"]
+            def signal(action, **fields):
+                return phone.post("/api/offline/link", base_url=origin, headers={"X-CSRF-Token": token},
+                                  json=dict(action=action, code=code, **fields))
+            clock.return_value = 112
+            self.assertTrue(phone.get("/api/offline/presence", base_url=origin).json["active"])
+            self.assertEqual(signal("join").json["offer"], video)
+            self.assertTrue(signal("answer", answer=video.replace("recvonly", "sendonly")).json["active"])
+            for second in range(114, 232, 2):
+                clock.return_value = second
+                self.assertTrue(self.send(self.studio, "poll", code=code).json["active"])
+                self.assertTrue(signal("poll").json["active"])
+            clock.return_value = 232
+            self.assertEqual(signal("poll").status_code, 403)
 
     def test_one_way_video_only_and_matching_answer(self):
         video = SDP.replace("application 9 UDP/DTLS/SCTP webrtc-datachannel",

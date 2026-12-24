@@ -1,0 +1,11 @@
+<div class="audio-controls">
+  <button type="button" id="audio-mic-btn" class="audio-btn" aria-pressed="false" title="Microphone unavailable in this session" disabled>
+    <span class="audio-icon" aria-hidden="true">🎤</span>
+    <span class="audio-label">Microphone</span>
+  </button>
+  <button type="button" id="audio-speaker-btn" class="audio-btn" aria-pressed="false" title="Speaker unavailable in this session" disabled>
+    <span class="audio-icon" aria-hidden="true">🔊</span>
+    <span class="audio-label">Speaker</span>
+  </button>
+  <span class="audio-hint" id="audio-hint" role="status">{{ "Local test only. AI voice is off." if config.LIVE_MOCK else "Voice is off. Use text below." }}</span>
+</div>

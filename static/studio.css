@@ -10,15 +10,22 @@
 .studio :focus-visible { outline: 3px solid #5587d1; outline-offset: 3px; }
 .studio main a { color: #155b49; font-weight: bold; }
 .studio .student-goal { align-items: center; }
-.studio .command-grid { grid-template-columns: minmax(0, 55fr) minmax(0, 45fr); gap: 18px; }
-.studio .command-panel { padding: clamp(14px, 1.6vw, 24px); border-radius: 14px; overflow-wrap: anywhere; }
+.studio .command-grid { grid-template-columns: minmax(0, 60fr) minmax(0, 40fr); gap: 18px; align-items: start; }
+.studio .command-panel { padding: clamp(14px, 1.6vw, 24px); border: 1px solid #d5ddd6; border-radius: 14px; background: var(--surface); overflow-wrap: anywhere; }
 .studio .command-panel > a { margin: 12px 0; align-self: start; }
 .studio .panel-heading { font-size: 24px; font-weight: normal; }
-.studio .monitor-view { min-height: clamp(340px, 52vh, 620px); background: #192824; }
-.studio .monitor-view img, .studio .monitor-view video {
-  display: block; width: 100%; height: 100%; max-height: 620px; object-fit: contain;
+.studio .monitor-view {
+  min-height: clamp(340px, 52vh, 620px);
+  max-height: 72vh;
+  aspect-ratio: 16 / 10;
+  border-radius: 14px;
+  background: #192824;
 }
-.studio .camera-placeholder { max-width: 420px; gap: 12px; }
+.studio .monitor-view img, .studio .monitor-view video {
+  display: block; width: 100%; height: 100%; max-height: 72vh; object-fit: contain;
+}
+.studio .camera-placeholder { max-width: 440px; gap: 12px; }
+.studio .camera-placeholder span { font-size: 14px; line-height: 1.55; }
 .studio .camera-placeholder svg { color: #a5e4c9; }
 .studio .camera-placeholder a { color: #ace8d2; }
 .studio .camera-message, .studio .monitor-action-status, .studio .privacy-note,
@@ -44,8 +51,8 @@
   .studio .command-grid { grid-template-columns: minmax(0, 1fr); }
   .studio .command-shell { padding: 0 12px 24px; }
   .studio .nav-links { order: 1; width: 100%; }
-  .studio .monitor-view { aspect-ratio: auto; min-height: 0; max-height: none; }
-  .studio .monitor-view img { height: auto; }
+  .studio .monitor-view { aspect-ratio: 4 / 3; min-height: 0; max-height: none; }
+  .studio .monitor-view img, .studio .monitor-view video { height: 100%; max-height: none; }
   .studio .camera-placeholder { padding: 16px; }
   .studio .camera-placeholder svg { display: none; }
   .studio .chat-msg { max-width: 100%; }
@@ -83,3 +90,108 @@
 /* Calmer panel visual weight */
 .studio .command-panel { box-shadow: 0 2px 12px #263b2c08; }
 .studio .command-panel:hover { box-shadow: 0 4px 20px #263b2c0c; }
+
+/* Connect phone button in left panel */
+.studio .connect-controls { margin-top: 12px; display: flex; flex-wrap: wrap; gap: 8px; }
+.studio .connect-phone-btn {
+  display: inline-flex; align-items: center; gap: 6px;
+  min-height: 44px; padding: 8px 14px; border: 1px solid var(--line); border-radius: 8px;
+  background: transparent; color: var(--blue); font-size: 12px; font-weight: 700;
+  cursor: pointer; white-space: nowrap;
+}
+.studio .connect-phone-btn:hover { border-color: #91a599; background: #f2f7f1; }
+.studio .connect-phone-btn:disabled { opacity: .55; cursor: not-allowed; }
+
+/* Advanced relay details section */
+.studio .advanced-section {
+  margin-top: 16px;
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+}
+.studio .advanced-section summary { color: var(--muted); font-size: 13px; }
+.studio .advanced-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1fr;
+  gap: 12px;
+  font-size: 11px;
+  color: var(--muted);
+}
+.studio .advanced-grid > div { display: flex; flex-direction: column; gap: 4px; }
+.studio .advanced-grid .step-label { font-weight: bold; color: var(--ink); font-size: 10px; }
+
+/* Microphone and speaker audio controls */
+.studio .audio-controls {
+  margin-top: 12px; display: flex; flex-wrap: wrap; gap: 12px 24px; align-items: center;
+  font-size: 13px; color: var(--ink);
+}
+.studio .audio-btn {
+  display: inline-flex; align-items: center; gap: 6px;
+  min-height: 44px; padding: 8px 14px; border: 1px solid var(--line); border-radius: 8px;
+  background: transparent; color: var(--ink); font-size: 12px; font-weight: 700;
+  cursor: pointer; white-space: nowrap;
+}
+.studio .audio-btn:hover:not(:disabled) { border-color: #91a599; background: #f2f7f1; }
+.studio .audio-btn[aria-pressed="true"] { color: var(--green); }
+.studio .audio-btn:disabled { opacity: .58; cursor: not-allowed; }
+.studio .audio-divider { color: var(--line); padding: 0 8px; }
+.studio .audio-hint { font-size: 11px; color: var(--muted); white-space: nowrap; }
+
+/* Visual adaptation of Relay's LiveTutorView camera hero and LessonRunner step focus.
+   Relay by faith-ogun and contributors, Apache-2.0, revision 8fa8af4; see docs/OPEN_SOURCE_REUSE.md. */
+.studio .assistant-context-box {
+  margin: 0 0 16px;
+  padding: clamp(14px, 1.7vw, 22px);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: #f7f9f6;
+}
+.studio .context-top-line { margin-bottom: 14px; }
+.studio .step-viewer-box {
+  padding: clamp(14px, 1.8vw, 22px);
+  border-color: #d5ddd6;
+  border-radius: 12px;
+  box-shadow: 0 2px 8px #263b2c08;
+}
+.studio .step-viewer-nav { gap: 12px; }
+.studio #step-viewer-title { font-size: 18px; line-height: 1.3; }
+.studio .step-btn-group { flex-wrap: wrap; }
+.studio .step-nav-btn { min-height: 40px; padding: 7px 11px; border-radius: 8px; }
+.studio .step-instruction-body { font-size: clamp(16px, 1.25vw, 19px); line-height: 1.55; }
+.studio .step-safety-callout { padding: 10px 12px; border-radius: 8px; font-size: 13px; line-height: 1.45; }
+.studio .chat-feed {
+  border-color: var(--line);
+  border-radius: 14px;
+  padding: 18px;
+}
+.studio .chat-msg { max-width: 90%; }
+.studio .chat-bubble { border-radius: 14px; padding: 11px 15px; line-height: 1.5; }
+.studio .teacher-greeting { border-radius: 14px; }
+.studio .audio-controls { gap: 8px; }
+.studio .audio-hint { flex-basis: 100%; white-space: normal; }
+.studio #studio-components,
+.studio #studio-progress,
+.studio #tab-panel-circuit,
+.studio #tab-panel-trouble,
+.studio #studio-resources {
+  margin-top: 10px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #fffefa;
+}
+.studio #studio-components summary,
+.studio #studio-progress summary,
+.studio #tab-panel-circuit summary,
+.studio #tab-panel-trouble summary,
+.studio #studio-resources summary { padding: 11px 0; }
+.studio #studio-progress > p { font-size: 13px; }
+.studio #studio-resources p { font-size: 13px; line-height: 1.5; }
+.studio #pair-qr { width: min(100%, 220px); height: auto; margin: 12px auto; }
+.studio #pair-status { font-weight: 700; }
+
+@media (max-width: 860px) {
+  .studio .advanced-grid { grid-template-columns: minmax(0, 1fr); }
+  .studio .step-viewer-nav { align-items: flex-start; flex-direction: column; }
+  .studio .step-btn-group { width: 100%; }
+  .studio .step-nav-btn { flex: 1 1 auto; }
+}

@@ -77,6 +77,10 @@ class OfflineFrames {
   #timer;
   #busy = false;
   #next = 0;
+  // Relay resilience.py CircuitBreaker, adapted to the single encoder.
+  // After three failures, wait for a new offer after cooldown. Never replay.
+  #failures = 0;
+  #openedAt = null;
 
   allow(transport, deliver) {
     this.#consent ??= { transport, deliver };
@@ -85,10 +89,13 @@ class OfflineFrames {
   revoke() {
     clearTimeout(this.#timer);
     this.#pending = this.#timer = this.#consent = null;
+    this.#failures = 0;
+    this.#openedAt = null;
   }
 
   offer(source) {
     if (!source || !this.#consent) return false;
+    if (this.#openedAt !== null && performance.now() - this.#openedAt < 5000) return false;
     this.#pending = source;
     this.#schedule();
     return true;
@@ -112,12 +119,18 @@ class OfflineFrames {
     this.#next = performance.now() + 1000;
     try {
       const jpeg = await encodeLiveFrame(source);
+      const bytes = new Uint8Array(await jpeg.arrayBuffer());
       if (this.#consent === consent && consent.transport.bufferedAmount === 0) {
         this.#next = performance.now() + 1000;
-        consent.deliver(jpeg);
+        consent.deliver(jpeg, bytes);
+        this.#failures = 0;
+        this.#openedAt = null;
       }
     } catch {
-      // Skip unavailable frames without disrupting microphone playback.
+      if (this.#consent === consent && ++this.#failures >= 3) {
+        this.#openedAt = performance.now();
+        this.#pending = null;
+      }
     } finally {
       this.#busy = false;
       this.#schedule();

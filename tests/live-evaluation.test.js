@@ -19,10 +19,20 @@ function studio(options = {}) {
     controls["#lab-monitor"] = new URL("https://sample-5081.app.github.dev/monitor");
     get("#lab-route").hidden = true;
   }
-  const document = { ...el(), querySelector: get };
+  const part = get("part");
+  part.value = "led";
+  if (options.video) {
+    get("#eval-start").dataset = { multimodal: "true", household: String(!!options.household) };
+    model.selectedOptions[0].dataset.model = "gemini-4-live";
+    const source = { readyState: 2, dataset: { frameId: "1" },
+      srcObject: { getVideoTracks: () => [{ readyState: "live" }] } };
+    window.boardBuddyPhoneSource = () => source;
+    window.dispatchEvent = event => { window.ended = event.type; };
+  }
+  const document = { ...el(), querySelector: get, querySelectorAll: () => [part] };
   let expiry, tick;
   vm.runInNewContext(source, {
-    performance: { now: () => options.now },
+    Event, performance: { now: () => options.now },
     crypto: { randomUUID: () => "attempt" }, window, document, AbortSignal,
     setTimeout(fn, ms) { assert.equal(ms, 120000); expiry = fn; },
     setInterval(fn) { tick = fn; }, clearInterval() {}, clearTimeout() {},
@@ -50,7 +60,9 @@ function studio(options = {}) {
     },
     LiveEngine: class {
       constructor(callbacks) { Object.assign(engine, callbacks); }
-      async start(name) { engine.name = name; }
+      async start(name, settings) { engine.name = name; engine.settings = settings; }
+      allowFrames() { return true; }
+      offerFrame(source) { engine.frame = source.dataset.frameId; }
       sendAudio(bytes) { engine.sent = bytes; return !options.congested; }
       stop() { engine.stopped = true; }
     },
@@ -63,8 +75,8 @@ function studio(options = {}) {
       if (params.headers["X-Lab-Metrics"]) audio.metrics = JSON.parse(params.headers["X-Lab-Metrics"]);
       if (data.action === "start") {
         await options.wait;
-        const name = options.model || "primary-model";
-        return Response.json({ id: "attempt", transport: "gemini", model: name,
+        const name = options.video ? "gemini-4-live" : options.model || "primary-model";
+        return Response.json({ id: "attempt", video: options.video, transport: "gemini", model: name,
           setup: { model: "models/" + name }, token: "auth_tokens/fixture", seconds: 120 });
       }
       return Response.json({ active: false });
@@ -233,4 +245,47 @@ test("unsent microphone activity cannot start a barge-in timer", async () => {
   s.get("#eval-stop").click();
   assert.equal(s.audio.metrics.micSkipped, 1);
   assert.equal(s.audio.metrics.estimatedBarge, undefined);
+});
+
+test("private video needs every choice and cuts both media on revoke, expiry, stop or phone loss", async () => {
+  for (const reason of ["camera", "mic", "expiry", "stop", "phone"]) {
+    const s = studio({ video: true, now: 0 });
+    await s.start();
+    assert.equal(s.calls.length, 0);
+    for (const id of ["part", "#eval-disclosure", "#eval-accepted", "#eval-camera"]) s.get(id).checked = true;
+    await s.start();
+    assert.equal(s.calls[0].camera, true);
+    assert.deepEqual(s.calls[0].parts, ["led"]);
+    assert.ok(s.engine.settings.videoAllowed());
+    assert.equal(s.engine.frame, "1");
+    s.audio.send("first");
+    if (reason === "expiry") s.expiry();
+    else if (reason === "stop") s.get("#eval-stop").click();
+    else if (reason === "phone") s.window["boardbuddy-phone-ended"]();
+    else {
+      const input = s.get("#eval-" + reason);
+      input.checked = false;
+      input.change();
+    }
+    assert.equal(s.window.ended, "boardbuddy-media-stop");
+    assert.ok(s.audio.stopped && s.engine.stopped);
+    assert.equal(s.engine.settings.videoAllowed(), false);
+    s.audio.send("late");
+    assert.equal(s.engine.sent, "first");
+    assert.deepEqual(s.calls.map(c => c.action), ["start", "stop"]);
+  }
+});
+
+test("household lab sends no plan or parts and still requires camera and disclosure", async () => {
+  const s = studio({ video: true, household: true, now: 0 });
+  s.get("#eval-camera").checked = true;
+  await s.start();
+  assert.equal(s.calls.length, 0);
+  s.get("#eval-disclosure").checked = true;
+  await s.start();
+  assert.deepEqual(s.calls[0], { action: "start", attempt: "attempt", choice: "primary",
+    eligible: true, camera: true, microphone: true, disclosure: true, household: true });
+  s.get("#eval-camera").checked = false;
+  s.get("#eval-camera").change();
+  assert.ok(s.audio.stopped && s.engine.stopped);
 });

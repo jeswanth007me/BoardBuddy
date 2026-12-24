@@ -13,5 +13,7 @@
 .local-media .local-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 10px 0; }
 .local-media select { font: inherit; padding: 6px; }
 .local-media button:disabled { opacity: .55; cursor: default; }
-.local-media video { width: 100%; max-height: 240px; background: #192824; border-radius: 8px; }
+.local-media video { width: 100%; max-height: 360px; background: #192824; border-radius: 8px; }
 .local-media #local-count { font-variant-numeric: tabular-nums; }
+.local-media .advanced-section { margin-top: 12px; border-top: 1px solid var(--line); }
+.local-media .advanced-section summary { padding: 10px 0; cursor: pointer; color: var(--muted); font-size: 13px; font-weight: 700; }

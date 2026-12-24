@@ -2,7 +2,8 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const vm = require("node:vm");
 const { readFileSync } = require("node:fs");
-const source = readFileSync(require.resolve("../static/monitor.js"), "utf8");
+const source = ["teacher-chat", "monitor"].map(name =>
+  readFileSync(require.resolve("../static/" + name + ".js"), "utf8")).join("\n");
 
 function monitor() {
   const messages = [];

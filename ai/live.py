@@ -42,6 +42,16 @@ def configured(config):
     region = os.getenv("BOARDBUDDY_LIVE_REGION", "")
     password = os.getenv("BOARDBUDDY_EVALUATOR_PASSWORD", "")
     selected = models()
+    if config.get("LIVE_MULTIMODAL"):
+        if (config.get("OFFLINE_MEDIA") or approved_choice() != "primary"
+                or selected["primary"] != PRIMARY or os.getenv("BOARDBUDDY_LIVE_NO_RESUME") != "1"):
+            return False
+        approval = os.getenv("BOARDBUDDY_LIVE_VIDEO_APPROVED")
+        if config.get("LIVE_PREFLIGHT"):
+            if approval is not None:
+                return False
+        elif approval != "one-private-av-session":
+            return False
     if not re.fullmatch(r"https://[a-z0-9.-]+(?::[0-9]{1,5})?", origin):
         return False
     if config.get("LIVE_PREFLIGHT") is True:
@@ -79,6 +89,9 @@ def setup_for(model):
                                 "activityHandling": "START_OF_ACTIVITY_INTERRUPTS"},
         "contextWindowCompression": {"slidingWindow": {}},
     }
+    # Native side channels on the same constrained audio session.
+    if model == PRIMARY:
+        setup.update(inputAudioTranscription={}, outputAudioTranscription={})
     if os.getenv("BOARDBUDDY_LIVE_NO_RESUME") != "1":
         setup["sessionResumption"] = {}
     return setup

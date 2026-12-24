@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="csrf-token" content="{{ csrf_token() }}">
+  <title>Private evaluation camera</title>
+  <link rel="stylesheet" href="/static/styles.css">
+  <link rel="stylesheet" href="/static/phone-link.css">
+  <script src="/static/phone-link.js" defer></script>
+</head>
+<body>
+<main class="app-shell">
+  <h1>Private evaluation camera</h1>
+  <p>Only the authorized adult evaluator may use this phone. Keep people and sensitive material out of view. The phone microphone stays off.</p>
+  <video id="phone-video" width="300" muted playsinline hidden></video>
+  <p id="paired-placeholder">Camera off</p>
+  <p id="phone-invite" data-pending="1" hidden></p>
+  <details id="pair-manual" hidden><summary>Pairing</summary><input id="phone-code" readonly></details>
+  <button id="phone-toggle" disabled>Start rear camera</button>
+  <p id="phone-state">Local preview until you share.</p>
+  <p>Share sends video to your laptop. With separate laptop consent the laptop sends Google up to one image per second. Google uses free-tier content for improvement and people may review it. Stop here to withdraw. Camera limit is two minutes including preview.</p>
+  <button id="pair-start" disabled>Share with laptop</button>
+  <button id="pair-stop" disabled>Stop sharing</button>
+  <p id="pair-status" role="status"></p><small id="phone-timing"></small>
+  <form class="logout-form" action="/logout" method="post"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button>Sign out</button></form>
+</main>
+</body>
+</html>

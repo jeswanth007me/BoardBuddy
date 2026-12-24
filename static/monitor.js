@@ -708,22 +708,7 @@ function renderMonitorCircuit(project, partsStatus, confirmedCount, total) {
 
 function appendChatMessage(sender, text, isError = false) {
   if (!chatFeed) return;
-  const msg = document.createElement("div");
-  msg.className = `chat-msg ${sender}${isError ? " is-error" : ""}`;
-
-  const bubble = document.createElement("div");
-  bubble.className = "chat-bubble";
-
-  const header = document.createElement("div");
-  header.className = "bubble-header";
-  const name = document.createElement("strong");
-  name.textContent = sender === "user" ? "You" : "BoardBuddy";
-  const time = document.createElement("span");
-  time.className = "bubble-time";
-  time.textContent = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-  header.append(name, time);
-  bubble.append(header);
-
+  const { msg, bubble } = teacherBubble(sender, isError);
   const lines = text.split("\n");
   lines.forEach((line) => {
     const trimmed = line.trim();
@@ -733,7 +718,6 @@ function appendChatMessage(sender, text, isError = false) {
     bubble.append(p);
   });
 
-  msg.append(bubble);
   chatFeed.append(msg);
   chatFeed.scrollTop = chatFeed.scrollHeight;
 }

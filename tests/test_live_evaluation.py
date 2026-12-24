@@ -57,6 +57,113 @@ class EvaluationTests(unittest.TestCase):
     def request(self, data=START, client=None, headers=HEADERS):
         return (client or self.client).post(PATH, base_url=BASE, json=data, headers=headers)
 
+    def multimodal(self):
+        app.app.config["LIVE_MULTIMODAL"] = True
+        os.environ.update(BOARDBUDDY_LIVE_NO_RESUME="1", BOARDBUDDY_LIVE_VIDEO_APPROVED="one-private-av-session")
+        self.enterContext(patch.object(app, "PHONE_LINKS", app.PhoneLinks()))
+        return dict(START, camera=True, accepted=True, disclosure=True, parts=["led"])
+
+    def test_video_preflight_credential_free_and_no_devices(self):
+        data = self.multimodal()
+        self.preflight()
+        os.environ.pop("BOARDBUDDY_LIVE_VIDEO_APPROVED")
+        page = self.client.get("/monitor", base_url=BASE)
+        self.assertIn('data-multimodal="true"', page.text)
+        self.assertNotIn("phone-link.js", page.text)
+        self.assertNotIn("live-transport.js", page.text)
+        self.assertIn("camera=(), microphone=()", page.headers["Permissions-Policy"])
+        self.assertEqual(self.client.get("/camera?invite=" + "1"*32, base_url=BASE).status_code, 403)
+        self.assertTrue(self.request(data).json["preflight"])
+        self.assertFalse(app.EVALUATION.used)
+        self.post.assert_not_called()
+
+    def test_video_requires_distinct_authorization_consent_and_pairing(self):
+        data = self.multimodal()
+        for key, value in (("VIDEO_APPROVED", ""), ("NO_RESUME", "0"),
+                           ("CHOICE", "fallback"), ("PRIMARY", "gemini-3.8-live")):
+            with patch.dict(os.environ, {"BOARDBUDDY_LIVE_" + key: value}):
+                self.assertEqual(self.request(data).status_code, 403)
+        self.assertEqual(self.request(data, self.student(False)).status_code, 403)
+        for fields in (dict(camera=False), dict(camera=1), dict(microphone=False),
+                       dict(eligible=False), dict(disclosure=False), dict(accepted=False),
+                       dict(parts=[]), dict(parts=["other"]), dict(parts=["led","led"]),
+                       dict(step=2), dict(parts=[{}])):
+            self.assertEqual(self.request(dict(data, **fields)).status_code, 400)
+        self.assertEqual(self.request(data).status_code, 403)
+        self.post.assert_not_called()
+
+    def test_household_preflight_has_no_inventory_and_rejects_mixed_context(self):
+        led = self.multimodal()
+        self.preflight()
+        os.environ.pop("BOARDBUDDY_LIVE_VIDEO_APPROVED")
+        data = dict(START, camera=True, disclosure=True, household=True)
+        self.assertEqual(self.request(data).status_code, 400)
+        app.app.config["LIVE_HOUSEHOLD"] = True
+        page = self.client.get("/monitor", base_url=BASE)
+        self.assertIn('data-household="true"', page.text)
+        self.assertNotIn("lab-part", page.text)
+        self.assertNotIn("eval-accepted", page.text)
+        for invalid in (led, dict(data, parts=[]), dict(data, household=False),
+                        dict(data, disclosure=False), dict(data, microphone=False),
+                        dict(data, camera=False), dict(data, eligible=False)):
+            self.assertEqual(self.request(invalid).status_code, 400)
+        self.assertTrue(self.request(data).json["preflight"])
+        self.post.assert_not_called()
+
+    def test_household_mock_grant_uses_visual_questions_only(self):
+        self.multimodal()
+        app.app.config["LIVE_HOUSEHOLD"] = True
+        with patch.object(app.PHONE_LINKS, "streaming", return_value=True), patch.object(
+                app.relay_teacher, "studio_context", side_effect=AssertionError):
+            result = self.request(dict(START, camera=True, disclosure=True, household=True)).json
+        prompt = result["setup"]["systemInstruction"]["parts"][0]["text"]
+        self.assertIn("ordinary household objects", prompt)
+        self.assertIn("what changed", prompt)
+        self.assertNotIn("LED", prompt)
+        self.assertEqual(result["seconds"], 120)
+
+    def test_private_qr_to_one_constrained_av_grant(self):
+        data = self.multimodal()
+        page = self.client.get("/monitor", base_url=BASE)
+        self.assertIn("camera=(), microphone=(self)", page.headers["Permissions-Policy"])
+        self.assertIn("phone-link.js", page.text)
+        for path in ("/dashboard", "/api/relay/frame", "/api/live/session", "/api/inventory"):
+            self.assertEqual(self.client.get(path, base_url=BASE).status_code, 403)
+        def link(client, token, **body):
+            return client.post("/api/offline/link", base_url=BASE, json=body,
+                               headers={"X-CSRF-Token": token})
+        offer = ("v=0\r\nm=video 9 UDP/TLS/RTP/SAVPF 96\r\na=recvonly\r\n"
+                 "a=candidate:1 1 udp 123 device.local 50001 typ host\r\n")
+        room = link(self.client, "csrf", action="create", offer=offer).json
+        phone = app.app.test_client()
+        page = phone.get("/camera?invite=" + room["invite"], base_url=BASE, follow_redirects=True)
+        self.assertIn("camera=(self), microphone=()", page.headers["Permissions-Policy"])
+        csrf = re.search('name="csrf-token" content="([^"]+)"', page.text)[1]
+        token = phone.post("/api/offline/redeem", base_url=BASE, json={},
+                           headers={"X-CSRF-Token": csrf}).json["csrf"]
+        self.assertTrue(phone.get("/api/offline/presence", base_url=BASE).json["active"])
+        self.assertTrue(link(self.client, "csrf", action="poll", code=room["code"]).json["reserved"])
+        self.assertEqual(link(phone, token, action="join", code=room["code"]).json["offer"], offer)
+        self.assertTrue(link(phone, token, action="poll", code=room["code"]).json["active"])
+        self.assertEqual(link(phone, token, action="answer", code=room["code"],
+                              answer=offer.replace("recvonly", "sendonly")).status_code, 200)
+        self.assertNotEqual(phone.get("/monitor", base_url=BASE).status_code, 200)
+        result = self.request(data).json
+        self.assertTrue(result["video"])
+        self.assertEqual(result["seconds"], 120)
+        setup = self.post.call_args.kwargs["json"]["bidiGenerateContentSetup"]
+        self.assertEqual(setup, result["setup"])
+        self.assertNotIn("sessionResumption", setup)
+        self.assertEqual(setup["model"], "models/gemini-4-live")
+        prompt = setup["systemInstruction"]["parts"][0]["text"]
+        self.assertIn("Light Emitting Diode", prompt)
+        self.assertIn('"step": 1', prompt)
+        self.assertIn("Never infer completion", prompt)
+        self.assertEqual(self.request(data).status_code, 429)
+        self.post.assert_called_once()
+        link(phone, token, action="close", code=room["code"])
+        self.assertFalse(self.request(CHECK).json["active"])
+
     def test_off_and_misconfigured_never_provision(self):
         for settings in (dict(LIVE_EVALUATION=False), dict(LIVE_MOCK=True), dict(DEBUG=True)):
             with patch.dict(app.app.config, settings):
@@ -120,6 +227,31 @@ class EvaluationTests(unittest.TestCase):
         self.assertFalse(setup["realtimeInputConfig"]["automaticActivityDetection"]["disabled"])
         self.assertIn("Never claim completion", setup["systemInstruction"]["parts"][0]["text"])
         self.assertNotIn("auth_tokens/", repr(app.app.session_interface.sessions))
+
+    def test_native_transcription_is_scoped_to_private_gemini_four(self):
+        for video in (False, True):
+            with self.subTest(video=video), patch.object(app, "EVALUATION", live.Evaluation()):
+                data = self.multimodal() if video else START
+                page = self.client.get("/monitor", base_url=BASE)
+                self.assertEqual(page.text.count('id="chat-feed"'), 1)
+                self.assertIn("Copy conversation", page.text)
+                self.assertLess(page.text.index("teacher-chat.js"), page.text.index("live-conversation.js"))
+                self.assertLess(page.text.index("live-conversation.js"), page.text.index("live-evaluation.js"))
+                with patch.object(app.PHONE_LINKS, "streaming", return_value=True):
+                    grant = self.request(data).json
+                setup = self.post.call_args.kwargs["json"]["bidiGenerateContentSetup"]
+                self.assertEqual(grant["setup"], setup)
+                self.assertEqual(setup["generationConfig"], {"responseModalities": ["AUDIO"]})
+                for field in ("inputAudioTranscription", "outputAudioTranscription"):
+                    self.assertEqual(setup[field], {})
+                    self.assertNotIn(field, live.setup_for(live.FALLBACK))
+                self.assertEqual(self.request(dict(CHECK, action="stop"), headers={
+                    **HEADERS, "X-Lab-Metrics": json.dumps({"transcript": "untrusted-caption"})
+                }).status_code, 200)
+                self.assertNotIn("untrusted-caption", str(self.events))
+        self.preflight()
+        os.environ.pop("BOARDBUDDY_LIVE_VIDEO_APPROVED")
+        self.assertNotIn("copy-conversation", self.client.get("/monitor", base_url=BASE).text)
 
     def test_manual_fallback_only_and_session_isolation(self):
         self.enterContext(patch.dict(os.environ, BOARDBUDDY_LIVE_CHOICE="fallback"))

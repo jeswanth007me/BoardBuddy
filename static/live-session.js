@@ -10,6 +10,8 @@
   let current = null;
   mic.checked = camera.checked = false;
 
+  const refreshAudio = bindStudioAudio({ mic, start, stop, current: () => current });
+
   async function control(action, fields, retry = true) {
     const response = await fetch("/api/live/session", {
       method: "POST", redirect: "error", keepalive: action === "stop",
@@ -36,6 +38,7 @@
     start.disabled = stop.disabled = true;
     status.textContent = message + " · Microphone off · Camera off";
     count.textContent = "";
+    refreshAudio();
   }
 
   function indicate(run) {
@@ -68,12 +71,13 @@
     const run = current = { audio: new LiveAudio(), camera: camera.checked, chunks: 0, frames: 0, ticks: 0 };
     const failed = () => finish(run, "Test ended. Check permissions and reconnect manually");
     run.engine = new LiveEngine({
-      onAudio: bytes => { if (current === run && run.ready) run.audio.play(bytes); },
+      onAudio: bytes => { if (current === run && run.ready && !run.muted) run.audio.play(bytes); },
       onInterrupt: () => run.audio.interrupt(),
       onDisconnect: failed,
     });
     start.disabled = camera.disabled = true;
     stop.disabled = false;
+    refreshAudio();
     status.textContent = "Connecting locally · Microphone pending · Camera off";
     run.expiry = setTimeout(() => finish(run, "Test expired"), 120000);
     try {
@@ -105,6 +109,7 @@
       });
       if (current !== run) return;
       run.ready = true;
+      refreshAudio();
       camera.disabled = !run.camera;
       indicate(run);
     } catch {
@@ -115,6 +120,7 @@
   mic.addEventListener("change", () => {
     if (!mic.checked) finish(current);
     start.disabled = !mic.checked || Boolean(current);
+    refreshAudio();
   });
   camera.addEventListener("change", () => {
     const run = current;

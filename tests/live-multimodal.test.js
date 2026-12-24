@@ -2,10 +2,11 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const vm = require("node:vm");
 const { readFileSync } = require("node:fs");
-const script = readFileSync(require.resolve("../static/live-multimodal.js"), "utf8");
+const script = ["studio-controls", "live-multimodal"].map(name =>
+  readFileSync(require.resolve("../static/" + name + ".js"), "utf8")).join("\n");
 
 function studio({ minutes = "2", expired = false, delay = false } = {}) {
-  const el = () => ({ addEventListener(name, fn) { this[name] = fn; } });
+  const el = () => ({ focus() { this.focused = true; }, setAttribute(key, value) { this[key] = value; }, addEventListener(name, fn) { this[name] = fn; } });
   const elements = {};
   const get = id => elements[id] ||= el();
   get('meta[name="offline-minutes"]').content = minutes;
@@ -187,4 +188,31 @@ test("extended preview offers new phone frames immediately and expires with clea
   assert.ok(s.audio.stopped && s.engine.stopped && !s.engine.allowed);
   s.window["boardbuddy-phone-frame"]();
   assert.equal(s.offered.length, 2);
+});
+
+test("redesigned Studio shares microphone, revocation and playback with the local panel", async () => {
+  const s = studio(), mic = s.get("#audio-mic-btn"), speaker = s.get("#audio-speaker-btn");
+  mic.click();
+  assert.ok(s.get("mic").focused && !s.get("mic").checked);
+  assert.equal(s.posts.length, 0);
+  s.get("mic").checked = true;
+  s.get("mic").change();
+  await mic.click();
+  assert.equal(mic["aria-pressed"], "true");
+  assert.equal(speaker["aria-pressed"], "true");
+  assert.equal(s.offered.length, 0);
+  s.select("phone");
+  speaker.click();
+  assert.ok(s.audio.interrupted && s.engine.allowed && s.get("tone").disabled);
+  s.engine.onAudio(Uint8Array.of(1, 2));
+  s.get("tone").click();
+  assert.equal(s.audio.played, undefined);
+  speaker.click();
+  s.engine.onAudio(Uint8Array.of(1, 2));
+  assert.equal(s.audio.played, 2);
+  s.get("mic").checked = false;
+  s.get("mic").change();
+  assert.ok(s.audio.stopped && !s.engine.allowed && speaker.disabled);
+  assert.equal(mic["aria-pressed"], "false");
+  assert.deepEqual(s.posts.map(p => p.action), ["start", "stop"]);
 });

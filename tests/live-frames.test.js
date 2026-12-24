@@ -184,3 +184,65 @@ test("Relay image events share the local mock with audio only during camera cons
   assert.deepEqual(kinds, ["audio", "image", "audio"]);
   engine.stop();
 });
+
+test("Studio serializes a single Gemini conversation locally with no WebSocket", async () => {
+  const messages = [], played = [];
+  const ctx = vm.createContext({ document: {}, Blob, Uint8Array, btoa, atob, queueMicrotask,
+    setTimeout, clearTimeout, performance, TextDecoder });
+  vm.runInContext(source, ctx);
+  vm.runInContext(fs.readFileSync(require.resolve("../static/live-transport.js"), "utf8"), ctx);
+  const { LiveEngine, StudioLoopback } = vm.runInContext("({ LiveEngine, StudioLoopback })", ctx);
+  const original = StudioLoopback.prototype.send;
+  let peer;
+  StudioLoopback.prototype.send = function(json) {
+    peer = this;
+    messages.push(JSON.parse(json));
+    original.call(this, json);
+  };
+  const engine = new LiveEngine({ onAudio: bytes => played.push(bytes), onInterrupt: () => played.push("cut") });
+  engine.createTransport = () => LiveEngine.studioTransport(engine, "voice fixture");
+  await engine.start("mock");
+  assert.equal(messages[0].setup.systemInstruction.parts[0].text, "voice fixture");
+  const lesson = { stage: "inventory", text: "[stage changed to inventory]" };
+  assert.ok(engine.updateLesson(lesson));
+  assert.ok(engine.updateLesson(lesson));
+  assert.equal(engine.updateLesson({ ...lesson, stage: "bogus" }), false);
+  assert.equal(engine.sendAudio(Uint8Array.of(1, 2)), true);
+  engine.session.transport.send({ type: "image", bytes: jpeg(9), mimeType: "image/jpeg" });
+  engine.session.transport.send({ type: "image", bytes: jpeg(9,[255,225,0,3,1]), mimeType: "image/jpeg" });
+  assert.ok(engine.updateLesson({ stage: "wiring", text: "[stage changed to wiring]" }));
+  assert.deepEqual(messages.slice(1).map(m => Object.keys(m.realtimeInput)[0]), ["text","audio","video","text"]);
+  assert.equal(messages[3].realtimeInput.video.data, Buffer.from(jpeg(9)).toString("base64"));
+  const reply = content => peer.onmessage({ data: JSON.stringify({ serverContent: content }) });
+  const modelTurn = { parts: [{ inlineData: { mimeType: "audio/pcm;rate=24000", data: "AQI=" } }] };
+  reply({ modelTurn });
+  reply({ interrupted: true });
+  reply({ modelTurn, turnComplete: true });
+  assert.deepEqual(played, [Uint8Array.of(1,2), "cut"]);
+  engine.stop();
+  assert.equal(peer.onmessage, null);
+  assert.equal(engine.updateLesson(lesson), false);
+});
+
+// Relay tests/test_resilience.py cooldown and success reset, using a fake clock.
+test("failed encodes pause only video until a fresh offer after cooldown", async () => {
+  const f = fixture(), e = f.engine;
+  await e.start();
+  e.allowFrames();
+  for (let i = 0; i < 3; i++) {
+    assert.ok(e.offerFrame(image(i)));
+    f.tick(1000);
+    f.encoders.shift()(null);
+    await drain();
+  }
+  assert.equal(e.offerFrame(image(4)), false);
+  assert.equal(e.sendAudio(Uint8Array.of(1,2)), true);
+  f.tick(5000);
+  assert.equal(f.encoders.length, 0);
+  assert.ok(e.offerFrame(image(5)));
+  f.tick();
+  await f.finish(5);
+  assert.equal(f.frames.length, 1);
+  assert.ok(e.offerFrame(image(6)));
+  e.stop();
+});

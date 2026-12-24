@@ -107,7 +107,12 @@ function devices(decode = async () => {}, minutes = "2", scan = false, native = 
         close() { this.closed = true; }
       },
       async fetch(path, options) {
-        if (path === "/api/offline/presence") return Response.json({ active: true });
+        assert.equal(options.credentials, "same-origin");
+        if (path === "/api/offline/presence") {
+          window.presenceChecks = (window.presenceChecks || 0) + 1;
+          return Response.json({ active: true, camera_only: scan && !window.wrongRole },
+            { status: window.presenceStatus || 200 });
+        }
         if (path === "/api/offline/redeem") {
           assert.equal(options.headers["X-CSRF-Token"], "fixture");
           requests.push({ action: "redeem" });
@@ -123,6 +128,9 @@ function devices(decode = async () => {}, minutes = "2", scan = false, native = 
         }
         if (body.action === "claim") return Response.json({ code, remaining: 99000 });
         assert.equal(body.code, code);
+        if (body.action === "poll" && window.pollStatus) {
+          return Response.json({ error: "Pairing unavailable." }, { status: window.pollStatus });
+        }
         if (body.action === "join") return Response.json({ offer });
         if (body.action === "answer") answer = body.answer;
         return Response.json({ active: true, answer: !phone && body.action === "poll" ? answer : undefined });
@@ -340,4 +348,72 @@ test("native phone video renders without a JPEG channel and tears down on Stop",
   assert.equal(d.studio.window.boardBuddyPhoneSource(), null);
   d.phone.get("pair-stop").click();
   assert.ok(d.track.ended);
+});
+
+test("two-minute native link drops the QR deadline after a successful late join", async () => {
+  const d = devices(undefined, "2", true, true);
+  await new Promise(resolve => setImmediate(resolve));
+  await d.studio.get("pair-start").click();
+  const invitationTimers = [...d.studio.timers].filter(t => t.ms === 120000);
+  await d.phone.get("phone-toggle").click();
+  await d.phone.tick(2000);
+  await d.phone.get("pair-start").click();
+  await d.studio.tick(2000);
+  assert.ok(d.studio.window.boardBuddyPhoneSource());
+  assert.ok(invitationTimers.every(timer => !d.studio.timers.has(timer)));
+  assert.equal([...d.studio.timers].filter(t => t.ms === 120000).length, 1);
+  assert.ok(!d.track.ended);
+  d.phone.tick(120000);
+  assert.ok(d.track.ended);
+});
+
+test("phone distinguishes heartbeat denial, device termination and WebRTC loss", async () => {
+  const d = devices(undefined, "2", true, true);
+  await new Promise(resolve => setImmediate(resolve));
+  await d.phone.get("phone-toggle").click();
+  d.phone.window.presenceStatus = 403;
+  await d.phone.tick(2000);
+  assert.match(d.phone.get("pair-status").textContent, /presence failed · HTTP 403/);
+  assert.ok(d.track.ended);
+  const local = devices();
+  await local.phone.get("phone-toggle").click();
+  local.track.onended();
+  assert.equal(local.phone.get("pair-status").textContent, "Camera ended");
+  assert.ok(local.track.ended);
+  const remote = devices(undefined, "2", false, true);
+  await remote.pair();
+  remote.host.connectionState = "disconnected";
+  remote.host.onconnectionstatechange();
+  assert.match(remote.studio.get("pair-status").textContent, /WebRTC disconnected/);
+  assert.ok(remote.host.closed);
+});
+
+test("scanned camera requires the rotated camera role before permission", async () => {
+  for (const failure of [{ presenceStatus: 401 }, { wrongRole: true }]) {
+    const d = devices(undefined, "2", true, true);
+    Object.assign(d.phone.window, failure);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(d.phone.window.presenceChecks, 1);
+    assert.ok(d.phone.get("phone-toggle").disabled);
+    await d.phone.get("phone-toggle").click();
+    assert.ok(!d.phone.get("phone-video").srcObject);
+    if (failure.presenceStatus) assert.match(d.phone.get("pair-status").textContent, /HTTP 401/);
+  }
+});
+
+test("deleted room ends polling without duplicate close and authentication errors stay visible", async () => {
+  for (const status of [403, 401]) {
+    const d = devices(undefined, "2", false, true);
+    await d.pair();
+    d.studio.window.pollStatus = status;
+    await d.studio.tick(2000);
+    assert.ok(d.host.closed);
+    assert.equal(d.studio.timers.size, 0);
+    if (status === 403) {
+      assert.equal(d.requests.filter(r => r.action === "close").length, 0);
+      assert.match(d.studio.get("pair-status").textContent, /Pairing ended or expired/);
+    } else {
+      assert.match(d.studio.get("pair-status").textContent, /HTTP 401/);
+    }
+  }
 });

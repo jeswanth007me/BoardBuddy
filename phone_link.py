@@ -45,6 +45,11 @@ class PhoneLinks:
         return (now >= room["until"] or now - room["studio_seen"] > 15 or
                 (room["phone"] and now - room["phone_seen"] > 15))
 
+    def streaming(self, sid):
+        with self.lock:
+            return any(room["studio"] == sid and room["answered"] and room["video"]
+                       and not self._expired(room, time.monotonic()) for room in self.rooms.values())
+
     def active(self, code, sid):
         with self.lock:
             room = self.rooms.get(code)

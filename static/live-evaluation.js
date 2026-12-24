@@ -10,6 +10,17 @@
   const metrics = document.querySelector("#eval-metrics");
   const csrf = document.querySelector('meta[name="csrf-token"]').content;
   const preflight = start.dataset?.preflight === "true";
+  const video = start.dataset?.multimodal === "true";
+  const household = video && start.dataset.household === "true";
+  const parts = video && !household ? [...document.querySelectorAll('[name="lab-part"]')] : [];
+  const required = household ? ["camera", "disclosure"] : ["camera", "disclosure", "accepted"];
+  const extra = video ? required.map(id => document.querySelector("#eval-" + id)) : [];
+  const choices = [mic, eligible, ...extra];
+  const consent = () => choices.every(input => input.checked) && (!video || household || parts.some(input => input.checked));
+  const phone = () => window.boardBuddyPhoneSource?.();
+  const fresh = source => source && source === phone() && source.readyState >= 2 &&
+    source.dataset.frameId && source.srcObject?.getVideoTracks().some(t => t.readyState === "live" && !t.muted);
+  for (const input of [...extra, ...parts]) input.checked = false;
   const monitorLink = preflight && document.querySelector("#lab-monitor");
   const pageOrigin = monitorLink?.origin && window.location
     ? (window.location.origin === monitorLink.origin ? "external" : "different") : null;
@@ -19,6 +30,7 @@
   const errors = new Set(["authentication", "csrf", "origin", "consent", "configuration",
     "model", "reservation", "session_changed", "provider_auth", "provider_request",
     "provider_unavailable", "provider_response", "provider_transport", "provider_quota"]);
+  const conversation = typeof LiveConversation === "function" ? new LiveConversation() : null;
   let current = null;
   mic.checked = eligible.checked = false;
 
@@ -53,6 +65,11 @@
     current = null;
     clearTimeout(run.expiry);
     clearInterval(run.timer);
+    if (video) {
+      clearInterval(run.sample);
+      window.dispatchEvent(new Event("boardbuddy-media-stop"));
+      for (const input of [...extra, ...parts]) input.checked = false;
+    }
     run.engine.stop();
     const tracks = run.audio.stream?.getTracks();
     count(run, "stopChunks", run.audio.stop() || 0);
@@ -62,6 +79,12 @@
       end: ["quota", "auth", "connection", "audio", "expired"].includes(reason) ? reason : "stop",
     };
     revoke(run);
+    conversation?.finish();
+    if (video) {
+      metrics.textContent = [...run.timings.values(), run.frames + " camera frames sent",
+        (run.micSent || 0) + " microphone chunks sent", (run.measurements.scheduled || 0) +
+        " reply chunks scheduled", (run.measurements.dropped || 0) + " dropped"].join(" · ");
+    }
     mic.checked = eligible.checked = false;
     model.disabled = false;
     start.disabled = stop.disabled = true;
@@ -75,7 +98,7 @@
   function allowed(run) {
     if (run !== current) return false;
     if (Date.now() >= run.deadline) finish(run, "expired");
-    else if (document.hidden || !mic.checked || !eligible.checked || model.value !== run.choice) finish(run);
+    else if (document.hidden || !consent() || model.value !== run.choice || (video && !fresh(run.source))) finish(run);
     return current === run;
   }
 
@@ -94,7 +117,7 @@
 
   function indicate(run) {
     const state = run.reconnecting ? "Reconnecting" : "Connected to Gemini";
-    status.textContent = state + (run.ready ? " · Microphone on" : " · Microphone pending") + " · Camera off";
+    status.textContent = state + (run.ready ? " · Microphone on" : " · Microphone pending") + (video ? " · Phone camera · " + (run.frames || 0) + " frames sent" : " · Camera off");
   }
 
   // A level threshold estimates activity only. Never gate transmission or retain samples.
@@ -107,9 +130,17 @@
   }
 
   start.addEventListener("click", async () => {
-    if (current || document.hidden || !eligible.checked || !mic.checked) return;
+    if (current || document.hidden || !consent()) return;
+    const source = video && !preflight ? phone() : null;
+    if (video && !preflight && !fresh(source)) {
+      status.textContent = "Connect the phone and wait for live video before starting.";
+      return;
+    }
     const fields = { attempt: crypto.randomUUID(), choice: model.value,
-      eligible: true, microphone: true, camera: false };
+      eligible: true, microphone: true, camera: video };
+    if (household) Object.assign(fields, { household: true, disclosure: true });
+    else if (video) Object.assign(fields, { accepted: true, disclosure: true,
+      parts: parts.filter(input => input.checked).map(input => input.value) });
     if (preflight) {
       start.disabled = mic.disabled = eligible.disabled = true;
       status.textContent = "Checking authorization…";
@@ -122,14 +153,27 @@
         if (pageOrigin === "different") status.textContent += " · Open the private lab link above";
       } finally {
         mic.checked = eligible.checked = mic.disabled = eligible.disabled = false;
+        for (const input of [...extra, ...parts]) input.checked = false;
+        start.disabled = true;
       }
       return;
     }
     const run = current = {
-      id: fields.attempt, choice: fields.choice, expected: model.selectedOptions[0].dataset.model,
+      source, frames: 0, id: fields.attempt, choice: fields.choice, expected: model.selectedOptions[0].dataset.model,
       deadline: Date.now() + 120000, audio: new LiveAudio({ maxQueueMs: 1500 }), timings: new Map(), measurements: {},
     };
+    conversation?.clear();
     run.engine = new LiveEngine({
+      onTranscript: conversation ? event => {
+        if (allowed(run)) conversation.receive(event);
+      } : undefined,
+      onFrame() {
+        if (video && allowed(run)) {
+          run.frames++;
+          run.lastVideo = performance.now();
+          indicate(run);
+        }
+      },
       onStale() { if (current === run) count(run, "stale"); },
       onAudio(bytes) {
         if (!allowed(run)) return;
@@ -186,12 +230,13 @@
     start.disabled = model.disabled = true;
     stop.disabled = false;
     metrics.textContent = "";
-    status.textContent = "Connecting · Microphone pending · Camera off";
+    status.textContent = video ? "Connecting · Phone preview only" : "Connecting · Microphone pending · Camera off";
     run.expiry = setTimeout(() => finish(run, "expired"), 120000);
     try {
       await run.audio.start(bytes => {
         if (!allowed(run) || !run.ready || run.reconnecting) return;
         if (!run.engine.sendAudio(bytes)) return count(run, "micSkipped");
+        run.micSent = (run.micSent || 0) + 1;
         if (activeFrame(bytes)) {
           const now = performance.now();
           if (!run.replyStarted) run.lastVoice = now;
@@ -217,7 +262,12 @@
               grant.setup?.model !== "models/" + run.expected || typeof grant.token !== "string" ||
               !grant.token.startsWith("auth_tokens/") || grant.seconds !== 120) throw new Error("auth");
           run.timer = setInterval(() => check(run), 3000);
-          await run.engine.start(grant.model, { token: grant.token, setup: grant.setup });
+          const options = { token: grant.token, setup: grant.setup };
+          if (video) {
+            if (grant.video !== true || grant.model !== "gemini-4-live" || grant.setup.sessionResumption) throw Error("auth");
+            Object.assign(options, { video: true, videoAllowed: () => allowed(run) && run.ready });
+          }
+          await run.engine.start(grant.model, options);
           if (!allowed(run)) throw new Error();
         } catch (error) {
           finish(run, error.message || "connection");
@@ -227,22 +277,44 @@
       });
       if (!allowed(run)) return;
       run.ready = true;
+      if (video) {
+        if (!run.engine.allowFrames()) return finish(run, "connection");
+        let last, changed = performance.now();
+        run.lastVideo = changed;
+        const sample = () => {
+          if (!allowed(run)) return;
+          if (performance.now() - run.lastVideo >= 6000) return finish(run, "connection");
+          if (last === source.dataset.frameId) {
+            if (performance.now() - changed >= 3500) finish(run, "connection");
+            return;
+          }
+          changed = performance.now();
+          last = source.dataset.frameId;
+          run.engine.offerFrame(source);
+        };
+        run.sample = setInterval(sample, 250);
+        sample();
+      }
       indicate(run);
     } catch {
       finish(run, "audio");
     }
   });
 
-  for (const input of [mic, eligible, model]) {
+  if (video) window.addEventListener("boardbuddy-phone-ended", () => finish(current));
+  for (const input of [...choices, ...parts, model]) {
     input.addEventListener("change", () => {
       finish(current);
-      start.disabled = !(mic.checked && eligible.checked);
+      start.disabled = !consent();
     });
   }
   stop.addEventListener("click", () => finish(current));
-  document.querySelector(".logout-form").addEventListener("submit", () => finish(current));
-  for (const event of ["pagehide", "boardbuddy-signout", "offline"]) {
-    window.addEventListener(event, () => finish(current));
+  function leave() {
+    finish(current);
+    conversation?.clear();
   }
+  document.querySelector(".logout-form").addEventListener("submit", leave);
+  for (const event of ["pagehide", "boardbuddy-signout"]) window.addEventListener(event, leave);
+  window.addEventListener("offline", () => finish(current));
   document.addEventListener("visibilitychange", () => { if (document.hidden) finish(current); });
 })();

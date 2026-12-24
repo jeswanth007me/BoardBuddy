@@ -4,7 +4,7 @@ const vm = require("node:vm");
 const { readFileSync } = require("node:fs");
 
 function studio(authorize = true) {
-  const element = () => ({ addEventListener(name, handler) { this[name] = handler; } });
+  const element = () => ({ focus() { this.focused = true; }, setAttribute(key, value) { this[key] = value; }, addEventListener(name, handler) { this[name] = handler; } });
   const elements = {};
   const get = id => elements[id] ||= element();
   const requests = [];
@@ -23,6 +23,7 @@ function studio(authorize = true) {
         audio.on = true;
         audio.send = send;
       }
+      interrupt() { audio.interrupted = true; }
       stop() { audio.on = false; }
     },
     async fetch(path, options) {
@@ -36,7 +37,7 @@ function studio(authorize = true) {
         camera: data.camera, microphone: true });
     },
   });
-  for (const name of ["live-engine", "live-session"]) {
+  for (const name of ["live-engine", "studio-controls", "live-session"]) {
     vm.runInContext(readFileSync(require.resolve("../static/" + name + ".js"), "utf8"), context);
   }
   return { get, audio, requests, window, tick: () => tick?.(),
@@ -89,4 +90,23 @@ test("microphone revocation and offline events end capture without automatic rec
   window.offline();
   assert.equal(audio.on, false);
   assert.equal(requests.filter(r => r.data.action === "start").length, 2);
+});
+
+test("Studio buttons use the existing mock grant and preserve separate camera consent", async () => {
+  const { get, audio, requests } = studio();
+  const input = get("#audio-mic-btn"), speaker = get("#audio-speaker-btn");
+  input.click();
+  assert.ok(get("#live-mic").focused && speaker.disabled);
+  assert.equal(requests.length, 0);
+  get("#live-mic").checked = true;
+  get("#live-mic").change();
+  await input.click();
+  assert.deepEqual(requests[0].data, { action: "start", microphone: true, camera: false });
+  assert.equal(input["aria-pressed"], "true");
+  speaker.click();
+  assert.ok(audio.on && audio.interrupted);
+  assert.equal(speaker["aria-pressed"], "false");
+  input.click();
+  assert.ok(!audio.on && speaker.disabled);
+  assert.equal(input["aria-pressed"], "false");
 });

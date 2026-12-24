@@ -7,6 +7,7 @@
     <span id="local-camera" role="status">Laptop camera off</span>
   </div>
   <label><input id="local-mic" type="checkbox" autocomplete="off"> Allow microphone input for up to {{ offline_minutes }} minutes</label>
+  {% include "studio_audio.html" %}
   <div class="local-row">
     <button id="local-start" class="small-button" type="button" disabled>Start test</button>
     <button id="local-stop" class="small-button" type="button" disabled>Stop test</button>
@@ -22,5 +23,8 @@
   </label>
   <label><input id="local-frames" type="checkbox" autocomplete="off" disabled> Include this camera in the local test (up to 1 frame/s)</label>
   <p id="local-selection" role="status">No camera included</p>
-  <div id="local-count"></div>
+  <details class="advanced-section">
+    <summary>Advanced diagnostics</summary>
+    <div id="local-count"></div>
+  </details>
 </fieldset>

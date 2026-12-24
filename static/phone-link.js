@@ -40,7 +40,7 @@
     status.textContent = "Checking Studio invitation…";
     try {
       const response = await fetch("/api/offline/redeem", {
-        method: "POST", redirect: "error", signal: AbortSignal.timeout(5000),
+        method: "POST", credentials: "same-origin", redirect: "error", signal: AbortSignal.timeout(5000),
         headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf }, body: "{}",
       });
       if (!response.ok) throw Error();
@@ -51,6 +51,10 @@
         status.textContent = "Disconnected · Scan a new QR";
         return leave(result.code);
       }
+      // Confirm the rotated HttpOnly cookie made the round trip before
+      // enabling capture. Continue the usual heartbeat throughout preview.
+      await checkPresence();
+      if (!claiming || document.hidden) return leave(result.code);
       code.value = result.code;
       note.textContent = "Studio " + result.code.slice(-4) + " · Check that this matches your laptop before sharing.";
       note.hidden = stop.disabled = false;
@@ -61,8 +65,9 @@
         if (current) end(current, "Invitation expired · Scan a new QR");
         else status.textContent = "Invitation expired · Scan a new QR";
       }, result.remaining) };
-    } catch {
-      status.textContent = "Invitation expired, cancelled or already used · Scan a new QR";
+    } catch (error) {
+      status.textContent = error instanceof SignalFailure ? error.message + " · Scan a new QR" :
+        "Invitation expired, cancelled or already used · Scan a new QR";
     } finally {
       claiming = false;
       toggle.disabled = !reservation;
@@ -78,13 +83,33 @@
       (decodeMs == null ? "" : " · decode " + Math.round(decodeMs) + " ms");
   }
 
+  // Expose only a fixed operation and HTTP status, never SDP or invitation data.
+  class SignalFailure extends Error {
+    constructor(operation, status) {
+      super("Phone link " + operation + " failed · HTTP " + status);
+    }
+  }
+
+  async function checkPresence() {
+    const response = await fetch("/api/offline/presence", {
+      credentials: "same-origin", redirect: "error", cache: "no-store", signal: AbortSignal.timeout(5000),
+    });
+    if (!response.ok) throw new SignalFailure("presence", response.status);
+    const state = await response.json();
+    if (state.active !== true || (scanned && state.camera_only !== true)) throw Error();
+  }
+
   async function signal(action, fields) {
     const response = await fetch("/api/offline/link", {
-      method: "POST", redirect: "error", keepalive: action === "close",
+      method: "POST", credentials: "same-origin", redirect: "error", keepalive: action === "close",
       headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf },
       body: JSON.stringify({ action, ...fields }), signal: AbortSignal.timeout(5000),
     });
-    if (!response.ok) throw Error();
+    if (action === "poll" && response.status === 403) {
+      const body = await response.json().catch(() => null);
+      if (body?.error === "Pairing unavailable.") return { active: false, unavailable: true };
+    }
+    if (!response.ok) throw new SignalFailure(action, response.status);
     return response.json();
   }
 
@@ -147,16 +172,28 @@
     }
   }
 
+  function limitPreview(run) {
+    clearTimeout(run.expiry);
+    run.expiry = setTimeout(() => end(run, "Preview time limit reached · Pair again"), duration);
+  }
+
   function begin() {
     const run = current = { count: 0 };
-    run.expiry = setTimeout(() => end(run, "Test expired · Start again"), duration);
+    // The phone bounds capture from the permission request. Studio has no
+    // stream until the answer arrives. Its QR and connection timers guard setup.
+    if (video) limitPreview(run);
     run.poll = setInterval(async () => {
       if (run !== current || run.checking) return;
       run.checking = true;
+      let operation = run.code ? "heartbeat" : "presence";
       try {
         if (run.code) {
           const state = await signal("poll", { code: run.code });
           if (current !== run) return;
+          if (state.unavailable) {
+            run.code = null; // No room left to close.
+            return end(run, "Pairing ended or expired · Connect again");
+          }
           if (state.active !== true) throw Error();
           if (!video && state.reserved) {
             hideInvitation();
@@ -165,18 +202,19 @@
           if (!video && state.answer) {
             hideInvitation();
             clearTimeout(run.invitationExpiry);
+            limitPreview(run);
             status.textContent = "Connecting to phone";
             deadline(run);
+            operation = "WebRTC answer";
             await run.peer.setRemoteDescription({ type: "answer", sdp: state.answer });
           }
         } else if (video) {
-          const response = await fetch("/api/offline/presence", {
-            redirect: "error", cache: "no-store", signal: AbortSignal.timeout(5000),
-          });
-          if (!response.ok || (await response.json()).active !== true) throw Error();
+          await checkPresence();
         }
-      } catch {
-        end(run, "Session lost or pairing expired · Sign in and pair again");
+      } catch (error) {
+        const reason = error instanceof SignalFailure ? error.message :
+          operation + (error.name === "TimeoutError" ? " timed out" : " failed");
+        end(run, reason + " · Pair again");
       } finally {
         run.checking = false;
       }
@@ -215,7 +253,8 @@
         run.ready = true;
         start.disabled = false;
       } catch {
-        end(run, "Unable to preview · Check camera permissions");
+        end(run, run.stream ? "Camera opened but preview playback failed" :
+          "Unable to open camera · Check camera permissions");
       }
     });
   } else {
@@ -374,7 +413,9 @@
       const peer = run.peer = new RTCPeerConnection({ iceServers: [] });
       peer.onconnectionstatechange = () => {
         if (current !== run) return;
-        if (["failed", "disconnected", "closed"].includes(peer.connectionState)) end(run);
+        if (["failed", "disconnected", "closed"].includes(peer.connectionState)) {
+          return end(run, "WebRTC " + peer.connectionState + " · Pair again");
+        }
         if (video && run.native && peer.connectionState === "connected") {
           clearTimeout(run.deadline);
           status.textContent = "Connected · Sharing live video";
@@ -428,19 +469,20 @@
           status.textContent = "Waiting for phone · QR unavailable, use the manual code";
         }
       }
-    } catch {
-      end(run, reservation ? "Invitation expired or disconnected · Scan a new QR" :
+    } catch (error) {
+      end(run, error instanceof SignalFailure ? error.message : reservation ? "Invitation expired or disconnected · Scan a new QR" :
         "Unable to pair · Check the code and trusted Wi-Fi");
     }
   });
 
-  const disconnect = () => {
+  const disconnect = event => {
     claiming = false;
     if (reservation && !current) {
       clearReservation(true);
       status.textContent = "Disconnected · Invitation cancelled";
     }
-    end(current);
+    end(current, event?.type === "offline" ? "Network offline" :
+      document.hidden ? "Camera stopped because this tab was hidden" : "Disconnected");
   };
   stop.addEventListener("click", disconnect);
   document.querySelector(".logout-form").addEventListener("submit", disconnect);

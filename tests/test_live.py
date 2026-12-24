@@ -34,6 +34,58 @@ class LiveTests(unittest.TestCase):
     def post(self, data, client=None):
         return (client or self.client).post(PATH, base_url=BASE, headers=HEADERS, json=data)
 
+    def test_offline_lesson_bound_to_grant_acceptance_and_confirmed_items(self):
+        self.enterContext(patch.dict(app.app.config, OFFLINE_MEDIA=True))
+        self.enterContext(patch.dict(os.environ))
+        for key in ("GEMINI_API_KEY", "BOARDBUDDY_LIVE_APPROVED"):
+            os.environ.pop(key, None)
+        self.enterContext(patch.object(app.INVENTORY, "get_all", return_value=[
+            {"name": "fixture LED", "confirmed": True},
+            {"name": "ignored fixture", "confirmed": False}]))
+        grant = self.post(START).json
+        data = dict(action="context", id=grant["id"], project=None, step=None)
+        result = self.post(data).json
+        self.assertEqual(result["lesson"]["stage"], "inventory")
+        self.assertIn("fixture LED", result["lesson"]["text"])
+        self.assertNotIn("ignored fixture", result["lesson"]["text"])
+        self.assertIn("Never infer completion", result["instruction"])
+        self.assertEqual(self.post(data, self.student()).status_code, 403)
+        data.update(project="led-blinker", step=2)
+        self.assertEqual(self.post(data).status_code, 409)
+        with self.client.session_transaction(base_url=BASE) as session:
+            session["accepted_project_id"] = "led-blinker"
+        lesson = self.post(data).json["lesson"]
+        self.assertEqual(lesson["stage"], "wiring")
+        self.assertIn(app.AVAILABLE_PROJECTS["led-blinker"]["title"], lesson["text"])
+        for step in (True, 0, 100, "2"):
+            self.assertEqual(self.post(dict(data, step=step)).status_code, 400)
+        self.assertEqual(self.post(dict(data, stage="test")).status_code, 400)
+        self.post(dict(action="stop", id=grant["id"]))
+        self.assertEqual(self.post(data).status_code, 403)
+
+    def test_studio_audio_controls_render_once_and_only_bind_in_local_modes(self):
+        self.enterContext(patch.dict(os.environ))
+        for name in ("GEMINI_API_KEY", "BOARDBUDDY_LIVE_APPROVED"):
+            os.environ.pop(name, None)
+        for mock, offline in ((False, False), (True, False), (True, True)):
+            with patch.dict(app.app.config, LIVE_MOCK=mock, OFFLINE_MEDIA=offline):
+                page = self.client.get("/monitor", base_url=BASE)
+                self.assertEqual(page.status_code, 200)
+                html = page.text
+                for button in ("audio-mic-btn", "audio-speaker-btn"):
+                    self.assertEqual(html.count(f'id="{button}"'), 1)
+                self.assertEqual("studio-controls.js" in html, mock)
+                self.assertNotIn("live-evaluation.js", html)
+                self.assertNotIn("eval-camera", html)
+                if mock:
+                    script = "live-multimodal.js" if offline else "live-session.js"
+                    self.assertLess(html.index("studio-controls.js"), html.index(script))
+                if offline:
+                    self.assertLess(html.index("audio-mic-btn"), html.index('class="chat-wrapper"'))
+                    self.assertIn('id="local-frames"', html)
+                else:
+                    self.assertLess(html.index('class="chat-wrapper"'), html.index("audio-mic-btn"))
+
     def test_disabled_even_with_provider_key(self):
         with patch.dict(os.environ, GEMINI_API_KEY="never-expose-fixture"):
             for enabled in (False, True):

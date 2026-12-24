@@ -7,7 +7,7 @@
   <title>BoardBuddy | Private audio evaluation</title>
   <link rel="stylesheet" href="/static/styles.css">
   <link rel="stylesheet" href="/static/studio.css">
-  {% for script in (('live-evaluation',) if preflight else ('live-audio', 'live-transport', 'live-engine', 'live-evaluation')) %}
+  {% for script in (() if preflight else ('live-audio', 'live-transport', 'live-engine')) %}
   <script src="/static/{{ script }}.js" defer></script>
   {% endfor %}
 </head>
@@ -21,6 +21,10 @@
       </form>
     </header>
     {% include "live_evaluation.html" %}
+    {% if not preflight and live_models[choice] == "gemini-4-live" %}
+    {% include "live_conversation.html" %}
+    {% endif %}
   </main>
+  <script src="/static/live-evaluation.js" defer></script>
 </body>
 </html>

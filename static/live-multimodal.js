@@ -10,6 +10,8 @@
   let laptop = null, current = null;
   mic.checked = frames.checked = false;
 
+  const refreshAudio = bindStudioAudio({ mic, start, stop, current: () => current, tone });
+
   async function control(action, fields, retry = true) {
     const response = await fetch("/api/live/session", {
       method: "POST", redirect: "error", keepalive: action === "stop",
@@ -96,7 +98,7 @@
   }
 
   function offer(run) {
-    if (!run.selected) return;
+    if (!run.selected || !inSync(run)) return;
     const element = selectedElement(run);
     if (!element) return revoke("Camera unavailable · Connect the selected camera and opt in again");
     if (run.selected === "phone") {
@@ -145,13 +147,33 @@
     start.disabled = stop.disabled = frames.disabled = tone.disabled = cut.disabled = true;
     voice.textContent = message;
     count.textContent = "";
+    refreshAudio();
     window.dispatchEvent(new Event("boardbuddy-media-stop"));
+  }
+
+  function view() {
+    return { project: activeProjectId, step: currentStepIndex };
+  }
+
+  async function refreshLesson(run) {
+    const requested = view();
+    const context = await control("context", { id: run.id, ...requested });
+    if (current !== run) return;
+    if (requested.project !== activeProjectId || requested.step !== currentStepIndex) return;
+    if (!run.engine.updateLesson(context.lesson)) throw Error();
+    run.view = requested;
+    run.stage = context.lesson.stage;
+  }
+
+  function inSync(run) {
+    return !run.view || (run.view.project === activeProjectId && run.view.step === currentStepIndex);
   }
 
   async function check(run) {
     if (run.checking) return;
     run.checking = true;
     try {
+      if (run.view) return await refreshLesson(run);
       const state = await control("check", { id: run.id });
       if (current === run && (state.active !== true || state.camera !== false)) finish("Session ended · Microphone off");
     } catch {
@@ -167,17 +189,18 @@
     const fail = () => { if (current === run) finish("Check session and permissions · Microphone off"); };
     run.engine = new LiveEngine({
       onFrame() { if (current === run && run.selected && selectedElement(run)) run.frames++; },
-      onAudio(bytes) { if (current === run && run.ready) run.audio.play(bytes); },
+      onAudio(bytes) { if (current === run && run.ready && !run.muted) run.audio.play(bytes); },
       onInterrupt() { run.audio.interrupt(); },
       onDisconnect: fail,
     });
     start.disabled = true;
     stop.disabled = false;
+    refreshAudio();
     voice.textContent = "Connecting locally · Microphone pending";
     run.expiry = setTimeout(() => { if (current === run) finish("Test expired · Microphone off"); }, duration);
     try {
       await run.audio.start(bytes => {
-        if (current === run && run.ready && mic.checked && run.engine.sendAudio(bytes)) run.chunks++;
+        if (current === run && run.ready && inSync(run) && mic.checked && run.engine.sendAudio(bytes)) run.chunks++;
       }, fail, async () => {
         const grant = await control("start", { microphone: true, camera: false });
         run.id = grant.id;
@@ -187,25 +210,40 @@
         }
         if (!grant.id || grant.transport !== "mock" || grant.camera !== false ||
             grant.microphone !== true || !mic.checked) throw Error();
-        await run.engine.start(grant.model);
+        if (typeof activeProjectId !== "undefined") {
+          await import("./live-transport.js");
+          const requested = view();
+          const context = await control("context", { id: run.id, ...requested });
+          if (current !== run || !mic.checked || !context.instruction) throw Error();
+          run.engine.createTransport = () => LiveEngine.studioTransport(run.engine, context.instruction);
+          await run.engine.start(grant.model);
+          run.view = requested;
+          if (!inSync(run) || !run.engine.updateLesson(context.lesson)) throw Error();
+          run.stage = context.lesson.stage;
+        } else {
+          await run.engine.start(grant.model);
+        }
         if (current !== run) throw Error();
         run.timer = setInterval(() => {
           if (current !== run) return;
-          if (++run.ticks % 3 === 0) check(run);
+          if (++run.ticks % 3 === 0 || !inSync(run)) check(run);
+          if (!inSync(run)) return;
           if (!run.ready) return;
           offer(run);
-          count.textContent = run.chunks + " audio chunks · " + run.frames + " selected frames";
+          count.textContent = run.chunks + " audio chunks · " + run.frames + " selected frames" +
+            (run.stage ? " · " + run.stage + (run.view.step ? " · Step " + run.view.step : "") : "");
         }, 1000);
       });
       if (current !== run) return;
       run.ready = true;
-      tone.disabled = cut.disabled = frames.disabled = false;
+      refreshAudio();
+      cut.disabled = frames.disabled = false;
       voice.textContent = "Microphone on · Local test";
     } catch { fail(); }
   });
 
   tone.addEventListener("click", () => {
-    if (!current?.ready) return;
+    if (!current?.ready || current.muted) return;
     const bytes = new Uint8Array(48000);
     const pcm = new DataView(bytes.buffer);
     for (let i = 0; i < 24000; i++) pcm.setInt16(i * 2, Math.round(1200 * Math.sin(2 * Math.PI * 330 * i / 24000)), true);
@@ -216,6 +254,7 @@
   mic.addEventListener("change", () => {
     if (!mic.checked) finish();
     start.disabled = !mic.checked || !!current;
+    refreshAudio();
   });
   stop.addEventListener("click", () => finish());
   document.querySelector(".logout-form").addEventListener("submit", () => finish());

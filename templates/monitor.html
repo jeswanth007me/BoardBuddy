@@ -12,10 +12,12 @@
   <link rel="stylesheet" href="{{ url_for('static', filename='studio.css') }}">
   <script src="{{ url_for('static', filename='image-consent.js') }}" defer></script>
   <script src="{{ url_for('static', filename='circuit.js') }}" defer></script>
+  <script src="/static/teacher-chat.js" defer></script>
   <script src="{{ url_for('static', filename='monitor.js') }}" defer></script>
   {% if config.LIVE_MOCK %}
   <script src="{{ url_for('static', filename='live-audio.js') }}" defer></script>
   <script src="{{ url_for('static', filename='live-engine.js') }}" defer></script>
+  <script src="/static/studio-controls.js" defer></script>
   {% if config.OFFLINE_MEDIA %}
   <link rel="stylesheet" href="/static/live-multimodal.css">
   <link rel="stylesheet" href="/static/phone-link.css">
@@ -74,12 +76,12 @@
               <output id="pair-code" aria-label="Private pairing code"></output>
             </details>
             <p id="pair-status" role="status">No phone connected</p>
-            <small id="phone-timing"></small>
-            <details>
-              <summary>Video troubleshooting</summary>
+            <details class="advanced-section">
+              <summary>Advanced diagnostics and video troubleshooting</summary>
+              <small id="phone-timing"></small>
               <label><input type="checkbox" id="pair-jpeg"> Use JPEG fallback on the next connection (1 FPS)</label>
             </details>
-            <p>Invitations expire in 2 minutes. The preview lasts up to {{ offline_minutes }} minutes from Connect phone. Only connection details pass through the server. Images go directly to this tab. Select the phone separately to include frames in the offline test.</p>
+            <p>Invitations expire in 2 minutes. The preview lasts up to {{ offline_minutes }} minutes from the phone’s camera request. Only connection details pass through the server. Images go directly to this tab. Select the phone separately to include frames in the offline test.</p>
           </div>
           {% else %}
           <div class="panel-top-row">
@@ -97,14 +99,36 @@
                 <path d="M16 7h8M17 41h6"/>
               </svg>
               <p>Connect your phone</p>
-              <span>On your phone, open this same BoardBuddy site, sign in and choose <strong>Phone camera</strong>. Tap <strong>Start rear camera</strong>, allow access and keep <strong>Send live view to laptop</strong> on.</span>
-              <a href="/camera">Open camera on this device</a>
+              <span>On your phone, open BoardBuddy, sign in and choose <strong>Phone camera</strong>. Tap <strong>Start rear camera</strong> and keep <strong>Send live view to laptop</strong> on.</span>
             </div>
+          </div>
+
+          <div class="connect-controls">
+            <a href="/camera" class="connect-phone-btn" type="button">Connect phone</a>
           </div>
 
           <div class="monitor-meta-row">
             <p class="camera-message" id="monitor-detail">Connecting to live relay…</p>
           </div>
+
+          <!-- Advanced relay details: frame counter, transport info, provider name -->
+          <details class="advanced-section">
+            <summary>Advanced diagnostics</summary>
+            <div class="advanced-grid">
+              <div>
+                <p class="step-label">RELAY STATE</p>
+                <p id="relay-state-detail" class="camera-message">Waiting for phone camera…</p>
+              </div>
+              <div>
+                <p class="step-label">FRAME COUNTER</p>
+                <p id="monitor-frame-counter" class="camera-message">No frames received</p>
+              </div>
+              <div>
+                <p class="step-label">IMAGE PROVIDER</p>
+                <p id="monitor-provider" class="camera-message">{{ 'Gemini (preview)' if cloud_images else ollama_model }}</p>
+              </div>
+            </div>
+          </details>
 
           <div class="monitor-capture-bar">
             <div class="auto-scan-controls">
@@ -202,6 +226,8 @@
               </div>
             </div>
 
+            {% if not config.OFFLINE_MEDIA %}{% include "studio_audio.html" %}{% endif %}
+
             <!-- Quick Question Chips -->
             <div id="experiment-prompts" hidden class="quick-prompts-row" aria-label="Suggested questions">
               <span class="quick-prompt-title">Quick ask:</span>
@@ -271,7 +297,7 @@
               </div>
             </details>
             <details id="tab-panel-trouble">
-              <summary>Troubleshooting</summary>
+              <summary>Help and troubleshooting</summary>
               <div class="monitor-trouble-box">
                 <div class="circuit-top-banner">
                   <strong>Bench Troubleshooting Checklist</strong>

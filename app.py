@@ -44,6 +44,8 @@ app.config.update(
     SECRET_KEY=os.environ.get("BOARDBUDDY_SECRET_KEY"),
     BOARDBUDDY_PASSWORD=os.environ.get("BOARDBUDDY_PASSWORD"),
     LIVE_EVALUATION=os.getenv("BOARDBUDDY_LIVE_EVALUATION") == "1",
+    LIVE_HOUSEHOLD=os.getenv("BOARDBUDDY_LIVE_HOUSEHOLD") == "1",
+    LIVE_MULTIMODAL=os.getenv("BOARDBUDDY_LIVE_MULTIMODAL") == "1",
     LIVE_PREFLIGHT=os.getenv("BOARDBUDDY_LIVE_PREFLIGHT") == "1",
     OFFLINE_MEDIA=os.getenv("BOARDBUDDY_OFFLINE_MEDIA") == "1",
     OFFLINE_MINUTES=10 if os.getenv("BOARDBUDDY_OFFLINE_MINUTES") == "10" else 2,
@@ -107,6 +109,10 @@ class InMemorySessionInterface(SessionInterface):
         self._remove_expired()
         cookie_name = self.get_cookie_name(app)
         if not session:
+            # A delayed request may carry a retired pre-rotation cookie. Its
+            # empty session must not delete a newer login or camera cookie.
+            if not session.modified:
+                return
             with self.write_lock:
                 self.sessions.pop(session.sid, None)
             response.delete_cookie(
@@ -182,9 +188,17 @@ def request_is_authenticated():
     return session.get("authenticated") is True
 
 
+def video_lab():
+    return app.config["LIVE_EVALUATION"] and app.config["LIVE_MULTIMODAL"]
+
+
+def lab_pairing():
+    return video_lab() and not app.config["LIVE_PREFLIGHT"]
+
+
 def phone_access():
     # A QR session is never a general login, even during an active stream.
-    if not app.config["OFFLINE_MEDIA"]:
+    if not (app.config["OFFLINE_MEDIA"] or lab_pairing()):
         return False
     if request.endpoint == "offline_redeem":
         return bool(session.get("phone_invite"))
@@ -372,13 +386,9 @@ def isolate_offline_media():
             or app.config["DEBUG"] or app.config["IMAGE_PROVIDER"] != "ollama"
             or "GEMINI_API_KEY" in os.environ or "BOARDBUDDY_LIVE_APPROVED" in os.environ):
         abort(403)
-    # Strip the invitation before rendering. A scanner or GET alone cannot consume it.
-    if request.endpoint == "camera" and request.method == "GET" and "invite" in request.args:
-        invitations = request.args.getlist("invite")
-        if len(invitations) != 1 or not re.fullmatch("[0-9a-f]{32}", invitations[0]):
-            abort(400)
-        session["phone_invite"] = invitations[0]
-        return redirect(url_for("camera"))
+    accept_invitation = camera_invitation()
+    if accept_invitation:
+        return accept_invitation
     # In Codespaces even the ordinary frame relay would upload images to a remote host.
     if request.path.startswith("/api/") and request.endpoint not in {
             "offline_redeem", "offline_link", "offline_presence", "live_session", "health", "get_projects", "experiment_plan",
@@ -388,9 +398,19 @@ def isolate_offline_media():
 
 
 
+def camera_invitation():
+    # Strip the invitation before rendering. A scanner or GET alone cannot consume it.
+    if request.endpoint == "camera" and request.method == "GET" and "invite" in request.args:
+        invitations = request.args.getlist("invite")
+        if len(invitations) != 1 or not re.fullmatch("[0-9a-f]{32}", invitations[0]):
+            abort(400)
+        session["phone_invite"] = invitations[0]
+        return redirect(url_for("camera"))
+
+
 @app.before_request
 def isolate_evaluation():
-    # A dedicated evaluation process has no relay, uploads, chat, or student routes.
+    # Only the separate video lab admits authenticated WebRTC signaling.
     if not app.config["LIVE_EVALUATION"]:
         return
     if request.endpoint in {"static", "logout"}:
@@ -401,6 +421,16 @@ def isolate_evaluation():
         abort(403)
     if request.endpoint == "index":
         return redirect(url_for("monitor"))
+    if lab_pairing() and request.endpoint in {"camera", "offline_redeem", "offline_link", "offline_presence"}:
+        if request_is_authenticated() and session.get("evaluator") is not True:
+            abort(403)
+        if request.endpoint == "camera":
+            invitation = camera_invitation()
+            if invitation:
+                return invitation
+            if not session.get("phone_invite"):
+                abort(403)
+        return
     if request.endpoint not in {"login", "monitor", "live_evaluation"}:
         abort(403)
     if request_is_authenticated() and session.get("evaluator") is not True:
@@ -421,6 +451,14 @@ def add_security_headers(response):
             response.headers["Content-Security-Policy"] = (
                 "default-src 'self'; connect-src 'self'; media-src 'none'; worker-src 'none'; "
                 "frame-ancestors 'none'; form-action 'self'; object-src 'none'; base-uri 'none'")
+        if lab_pairing():
+            response.headers["Permissions-Policy"] = (
+                "camera=(self), microphone=(), display-capture=()" if request.endpoint == "camera" else
+                "camera=(), microphone=(self), display-capture=()" if request.endpoint == "monitor" else
+                "camera=(), microphone=(), display-capture=()")
+            if request.endpoint == "camera":
+                response.headers["Content-Security-Policy"] = (
+                    "default-src 'self'; connect-src 'self'; frame-ancestors 'none'; object-src 'none'")
     if app.config["OFFLINE_MEDIA"]:
         response.headers["Referrer-Policy"] = "no-referrer"
         microphone = "(self)" if request.endpoint == "monitor" else "()"
@@ -568,6 +606,8 @@ def student_intention():
 @app.get("/camera")
 @login_required
 def camera():
+    if lab_pairing():
+        return render_template("multimodal_phone.html")
     if app.config["OFFLINE_MEDIA"]:
         pending = bool(session.get("phone_invite"))
         return render_template("offline_phone.html", pending=pending)
@@ -577,7 +617,7 @@ def camera():
 @app.post("/api/offline/redeem")
 @login_required
 def offline_redeem():
-    if not app.config["OFFLINE_MEDIA"] or not session.get("phone_invite"):
+    if not (app.config["OFFLINE_MEDIA"] or lab_pairing()) or not session.get("phone_invite"):
         abort(403)
     if (not request.is_json or not request.content_length or request.content_length > 64
             or request.get_json(silent=True) != {}):
@@ -599,22 +639,27 @@ def offline_redeem():
 @app.get("/api/offline/presence")
 @login_required
 def offline_presence():
-    if not app.config["OFFLINE_MEDIA"]:
+    if not (app.config["OFFLINE_MEDIA"] or lab_pairing()):
         abort(403)
     if session.get("phone_room") and not PHONE_LINKS.active(session["phone_room"], session.sid):
         abort(403)
-    return jsonify(active=True)
+    return jsonify(active=True, camera_only=bool(session.get("phone_room")))
 
 
 @app.post("/api/offline/link")
 @login_required
 def offline_link():
-    if not app.config["OFFLINE_MEDIA"]:
+    if not (app.config["OFFLINE_MEDIA"] or lab_pairing()):
         abort(403)
     if not request.is_json or not request.content_length or request.content_length > 12288:
         abort(400)
     try:
         data = request.get_json(silent=True)
+        if lab_pairing() and not session.get("phone_room"):
+            if (not isinstance(data, dict) or data.get("action") not in ("create", "poll", "close")
+                    or (data["action"] == "create" and (EVALUATION.used or
+                        not isinstance(data.get("offer"), str) or "m=video " not in data["offer"]))):
+                abort(403)
         if session.get("phone_room"):
             if (not isinstance(data, dict) or data.get("code") != session["phone_room"]
                     or data.get("action") not in ("join", "answer", "poll", "close")
@@ -1782,6 +1827,22 @@ def live_session():
                        model="gemini-3.1-flash-live-preview", seconds=seconds,
                        camera=data["camera"], microphone=True)
 
+    if app.config["OFFLINE_MEDIA"] and data.get("action") == "context":
+        if not current or current["id"] != data.get("id") or now >= current["expires"]:
+            return jsonify(error="Local test expired or stopped."), 403
+        if set(data) != {"action", "id", "project", "step"}:
+            abort(400)
+        accepted = session.get("accepted_project_id")
+        if data["project"] != accepted:
+            return jsonify(error="Refresh the accepted plan."), 409
+        project = AVAILABLE_PROJECTS.get(accepted)
+        step = data["step"]
+        if (project and (type(step) is not int or not 1 <= step <= len(project["steps"]))) or (
+                not project and step is not None):
+            abort(400)
+        return jsonify(instruction=relay_teacher.MULTIMODAL,
+                       lesson=relay_teacher.studio_context(project, step, INVENTORY.get_all()))
+
     if set(data) != {"action", "id"} or data["action"] not in ("check", "stop", "remove_camera"):
         return jsonify(error="Invalid session action."), 400
     if not current or current["id"] != data["id"] or now >= current["expires"]:
@@ -1878,11 +1939,18 @@ def live_evaluation():
                 request.environ["boardbuddy.metrics"] = lab_metrics()
             EVALUATION.stop(session.sid, data["id"])
             return jsonify(active=False)
+        if video_lab() and not PHONE_LINKS.streaming(session.sid):
+            EVALUATION.stop(session.sid, data["id"])
         return jsonify(active=EVALUATION.valid(session.sid, data["id"]))
 
-    if (action != "start" or set(data) != {"action", "choice", "attempt", "microphone", "camera", "eligible"}
+    video = video_lab()
+    household = video and app.config["LIVE_HOUSEHOLD"]
+    required = {"action", "choice", "attempt", "microphone", "camera", "eligible"}
+    if video:
+        required.update({"household", "disclosure"} if household else {"accepted", "parts", "disclosure"})
+    if (action != "start" or set(data) != required
             or data["choice"] not in ("primary", "fallback")
-            or data["camera"] is not False or data["microphone"] is not True or data["eligible"] is not True
+            or data["camera"] is not video or data["microphone"] is not True or data["eligible"] is not True
             or not isinstance(data["attempt"], str)
             or not re.fullmatch(r"[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}", data["attempt"])):
         return lab_error("consent", 400)
@@ -1890,10 +1958,30 @@ def live_evaluation():
         return lab_error("model", 403)
     attempt = data["attempt"]
     model = live.models()[data["choice"]]
+    setup = live.setup_for(model)
+    if video and data["disclosure"] is not True:
+        return lab_error("consent", 400)
+    if household:
+        if data["household"] is not True:
+            return lab_error("consent", 400)
+        setup["systemInstruction"]["parts"][0]["text"] = relay_teacher.HOUSEHOLD
+    elif video:
+        project = AVAILABLE_PROJECTS["led-blinker"]
+        parts = {part["id"]: part["name"] for part in project["required_parts"]}
+        selected = data["parts"]
+        if (data["accepted"] is not True
+                or not isinstance(selected, list) or not 1 <= len(selected) <= len(parts)
+                or any(not isinstance(key, str) or key not in parts for key in selected)
+                or len(set(selected)) != len(selected)):
+            return lab_error("consent", 400)
+        lesson = relay_teacher.studio_context(project, 1, [
+            {"name": parts[key], "confirmed": True} for key in selected])
+        setup["systemInstruction"]["parts"][0]["text"] = relay_teacher.MULTIMODAL + "\n" + lesson["text"]
     if app.config["LIVE_PREFLIGHT"]:
         request.environ["boardbuddy.category"] = "preflight"
         return jsonify(preflight=True, model=model)
-    setup = live.setup_for(model)
+    if video and not PHONE_LINKS.streaming(session.sid):
+        return lab_error("consent", 403)
     if not EVALUATION.reserve(session.sid, attempt):
         return lab_error("reservation", 429)
     request.environ["boardbuddy.reserved"] = True
@@ -1907,11 +1995,12 @@ def live_evaluation():
         request.environ["boardbuddy.provider_status"] = error.provider_status
         return lab_error(error.category, code)
     if (not EVALUATION.valid(session.sid, attempt) or not live.configured(app.config)
+            or (video and not PHONE_LINKS.streaming(session.sid))
             or app.session_interface.sessions.get(session.sid) is not session.original_record):
         EVALUATION.stop(session.sid, attempt)
         return lab_error("session_changed", 403)
     request.environ["boardbuddy.category"] = "authorized"
-    return jsonify(id=attempt, transport="gemini", token=token, setup=setup,
+    return jsonify(id=attempt, transport="gemini", token=token, setup=setup, **({"video": True} if video else {}),
                    seconds=live.SECONDS, model=model)
 
 
@@ -1919,6 +2008,10 @@ def live_evaluation():
 @login_required
 def monitor():
     if app.config["LIVE_EVALUATION"]:
+        if video_lab():
+            return render_template("multimodal_lab.html", preflight=app.config["LIVE_PREFLIGHT"],
+                                   project=None if app.config["LIVE_HOUSEHOLD"] else AVAILABLE_PROJECTS["led-blinker"],
+                                   lab_origin=codespaces_origin())
         return render_template("live_lab.html", preflight=app.config["LIVE_PREFLIGHT"],
                                lab_origin=codespaces_origin(),
                                live_models=live.models(), choice=live.approved_choice(),

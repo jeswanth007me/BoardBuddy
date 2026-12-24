@@ -20,8 +20,9 @@ class MockLiveTransport {
 class LiveEngine {
   #frames;
 
-  constructor({ onFrame, onAudio, onInterrupt, onStale, onDisconnect, onStatus, onMetric, createTransport = () => new MockLiveTransport() }) {
+  constructor({ onFrame, onTranscript, onAudio, onInterrupt, onStale, onDisconnect, onStatus, onMetric, createTransport = () => new MockLiveTransport() }) {
     this.onFrame = onFrame;
+    this.onTranscript = onTranscript;
     this.onStatus = onStatus;
     this.onMetric = onMetric;
     this.createTransport = createTransport;
@@ -38,7 +39,7 @@ class LiveEngine {
     }
     const transport = options === undefined ? this.createTransport() : new GeminiLiveTransport(model, options, this);
     return new Promise((resolve, reject) => {
-      const session = { transport, reject, offline: options === undefined && transport instanceof MockLiveTransport, ready: false, interrupted: false };
+      const session = { transport, reject, video: options?.video === true, offline: options === undefined && transport instanceof MockLiveTransport, ready: false, interrupted: false };
       this.session = session;
       const fail = (reason = "connection") => {
         if (this.session !== session) return;
@@ -92,6 +93,24 @@ class LiveEngine {
                 this.onAudio(Uint8Array.from(raw, c => c.charCodeAt(0)));
               }
             }
+            // Relay useLiveBridge.handleEvent (Apache-2.0), adapted for partial
+            // native transcripts. Never echo modelTurn text or interrupted tails.
+            if (content && this.session === session && this.onTranscript &&
+                (content.inputTranscription || content.interimInputTranscription ||
+                 content.outputTranscription || interrupted || content.turnComplete)) {
+              try {
+                this.onTranscript({
+                  input: content.inputTranscription,
+                  interim: content.interimInputTranscription,
+                  output: session.interrupted ? undefined : content.outputTranscription,
+                  interrupted: Boolean(interrupted),
+                  complete: Boolean(content.turnComplete),
+                });
+              } catch {
+                // A display failure must not end voice playback.
+                this.onTranscript = null;
+              }
+            }
             if (content?.turnComplete) session.interrupted = false;
             // The transport times only fresh events, never suppressed parts or duplicate signals.
             if (interrupted) return "interrupt";
@@ -115,16 +134,39 @@ class LiveEngine {
     });
   }
 
+  // Relay useLiveBridge.sendStageUpdate / main.py stage handling (Apache-2.0).
+  // Only server-derived lesson changes enter the offline conversation.
+  updateLesson(lesson) {
+    const session = this.session;
+    if (!session?.offline || !session.ready ||
+        !["inventory", "wiring", "code", "test"].includes(lesson?.stage) ||
+        typeof lesson.text !== "string" || !lesson.text.trim()) return false;
+    if (lesson.text !== session.lesson) {
+      session.transport.send({ realtimeInput: { text: lesson.text } });
+      session.lesson = lesson.text;
+    }
+    return true;
+  }
+
   allowFrames() {
-    if (!this.session?.ready || !this.session.offline || typeof this.onFrame !== "function" ||
+    if (!this.session?.ready || (!this.session.offline && !this.session.video) || typeof this.onFrame !== "function" ||
         typeof OfflineFrames === "undefined") return false;
     this.#frames ??= new OfflineFrames();
     const session = this.session;
-    // Relay useLiveBridge.sendFrame, adapted for the in-browser mock only.
-    // Keep the bounded JPEG binary. No FileReader, socket or provider grant.
-    this.#frames.allow(session.transport, jpeg => {
-      if (this.session !== session || !session.ready || !session.offline) return;
-      session.transport.send({ type: "image", data: jpeg, mimeType: "image/jpeg" });
+    // Relay useLiveBridge.sendFrame. The ordinary audio lab has no video grant.
+    this.#frames.allow(session.transport, (jpeg, bytes) => {
+      if (this.session !== session || !session.ready) return;
+      if (session.video) {
+        try {
+          if (session.transport.sendVideo(bytes)) this.onFrame();
+        } catch {
+          this.stop();
+          this.onDisconnect("connection");
+        }
+        return;
+      }
+      if (!session.offline) return;
+      session.transport.send({ type: "image", data: jpeg, bytes, mimeType: "image/jpeg" });
       this.onFrame(jpeg);
     });
     return true;

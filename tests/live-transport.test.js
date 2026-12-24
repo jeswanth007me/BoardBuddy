@@ -2,7 +2,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const vm = require("node:vm");
 const { readFileSync } = require("node:fs");
-const source = ["transport", "engine"].map(name =>
+const source = ["transport", "engine", "frames"].map(name =>
   readFileSync(require.resolve("../static/live-" + name + ".js"), "utf8")).join("\n");
 const model = "gemini-4-live";
 const options = {
@@ -34,7 +34,7 @@ function fixture() {
     onStatus: state => events.push(state), onMetric: name => events.push(name),
     onInterrupt: () => events.push("cancel"),
   });
-  return { engine, sockets, events, timers };
+  return { engine, sockets, events, timers, advance(ms) { now += ms; } };
 }
 
 test("constrained ephemeral socket defers audio until setup and instruments binary replies", async () => {
@@ -141,4 +141,35 @@ test("interrupted tail cannot play or supply firstAudio; mic continues on the sa
   assert.equal(sockets.length, 1);
   assert.equal(socket.sent.length, 3);
   engine.stop();
+});
+
+test("private grant multiplexes valid JPEG and PCM on one socket with revocation and rate checks", async () => {
+  const { engine, sockets, advance } = fixture();
+  const jpeg = Uint8Array.of(255,216,255,192,0,11,8,0,1,0,1,1,1,17,0,
+    255,218,0,8,1,1,0,0,63,0, 9,255,0,255,217);
+  let consent = true;
+  const av = { ...options, video: true, videoAllowed: () => consent };
+  await assert.rejects(engine.start(model, av), /auth/);
+  av.setup = { ...options.setup, sessionResumption: undefined };
+  const ready = engine.start(model, av);
+  sockets[0].ready();
+  await ready;
+  const socket = sockets[0], transport = engine.session.transport;
+  assert.equal(transport.sendVideo(pcm), false);
+  assert.ok(transport.sendVideo(jpeg));
+  assert.equal(transport.sendVideo(jpeg), false);
+  assert.ok(engine.sendAudio(pcm));
+  advance(1000);
+  socket.bufferedAmount = 1;
+  assert.equal(transport.sendVideo(jpeg), false);
+  socket.bufferedAmount = 0;
+  assert.ok(transport.sendVideo(jpeg));
+  advance(1000);
+  consent = false;
+  assert.equal(transport.sendVideo(jpeg), false);
+  assert.deepEqual(socket.sent.slice(1).map(m => Object.keys(m.realtimeInput)[0]), ["video","audio","video"]);
+  assert.equal(socket.sent[1].realtimeInput.video.data, Buffer.from(jpeg).toString("base64"));
+  engine.stop();
+  assert.equal(transport.sendVideo(jpeg), false);
+  assert.equal(sockets.length, 1);
 });
