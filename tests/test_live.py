@@ -53,9 +53,12 @@ class LiveTests(unittest.TestCase):
         data.update(project="led-blinker", step=2)
         self.assertEqual(self.post(data).status_code, 409)
         with self.client.session_transaction(base_url=BASE) as session:
+            session["intention"] = {"mode": "cookbook", "title": "Optics", "idea": "inactive draft"}
             session["accepted_project_id"] = "led-blinker"
         lesson = self.post(data).json["lesson"]
         self.assertEqual(lesson["stage"], "wiring")
+        self.assertIn("Optics", lesson["text"])
+        self.assertNotIn("inactive draft", lesson["text"])
         self.assertIn(app.AVAILABLE_PROJECTS["led-blinker"]["title"], lesson["text"])
         for step in (True, 0, 100, "2"):
             self.assertEqual(self.post(dict(data, step=step)).status_code, 400)
@@ -74,6 +77,9 @@ class LiveTests(unittest.TestCase):
                 html = page.text
                 for button in ("audio-mic-btn", "audio-speaker-btn"):
                     self.assertEqual(html.count(f'id="{button}"'), 1)
+                for hook in ('id="camera-view" data-fit="fit"', 'data-camera-fit="fill"',
+                             'data-camera-fit="fit"', 'id="camera-fullscreen"', 'camera-view.js', 'id="chat-feed"'):
+                    self.assertEqual(html.count(hook), 1)
                 self.assertEqual("studio-controls.js" in html, mock)
                 self.assertNotIn("live-evaluation.js", html)
                 self.assertNotIn("eval-camera", html)
@@ -83,6 +89,9 @@ class LiveTests(unittest.TestCase):
                 if offline:
                     self.assertLess(html.index("audio-mic-btn"), html.index('class="chat-wrapper"'))
                     self.assertIn('id="local-frames"', html)
+                    self.assertEqual(html.count('id="copy-conversation"'), 1)
+                    self.assertIn('data-state="disconnected"', html)
+                    self.assertNotIn("live-transport.js", html)
                 else:
                     self.assertLess(html.index('class="chat-wrapper"'), html.index("audio-mic-btn"))
 

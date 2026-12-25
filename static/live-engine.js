@@ -20,13 +20,14 @@ class MockLiveTransport {
 class LiveEngine {
   #frames;
 
-  constructor({ onFrame, onTranscript, onAudio, onInterrupt, onStale, onDisconnect, onStatus, onMetric, createTransport = () => new MockLiveTransport() }) {
+  constructor({ onFrame, onTranscript, onAudio, onUnsupportedAudio, onInterrupt, onStale, onDisconnect, onStatus, onMetric, createTransport = () => new MockLiveTransport() }) {
     this.onFrame = onFrame;
     this.onTranscript = onTranscript;
     this.onStatus = onStatus;
     this.onMetric = onMetric;
     this.createTransport = createTransport;
     this.onAudio = onAudio;
+    this.onUnsupportedAudio = onUnsupportedAudio;
     this.onInterrupt = onInterrupt;
     this.onStale = onStale;
     this.onDisconnect = onDisconnect;
@@ -79,7 +80,11 @@ class LiveEngine {
               // no transcript storage and BoardBuddy's interruption boundary.
               const blob = part.inlineData || part.inline_data;
               const mime = blob?.mimeType || blob?.mime_type;
-              if (mime !== "audio/pcm;rate=24000") continue;
+              if (typeof mime !== "string" || !/^audio\//i.test(mime)) continue;
+              if (!/^audio\/pcm\s*;\s*rate\s*=\s*24000\s*$/i.test(mime)) {
+                this.onUnsupportedAudio?.();
+                continue;
+              }
               // At most one second of mono PCM per encoded part.
               if (typeof blob.data !== "string" || blob.data.length > 64000) return fail();
               if (session.interrupted) {

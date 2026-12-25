@@ -1,0 +1,20 @@
+services:
+  - type: web
+    name: boardbuddy
+    runtime: python
+    plan: free
+    branch: feature/documentary-mvp
+    autoDeployTrigger: "off"
+    buildCommand: pip install -r requirements.txt
+    startCommand: gunicorn --workers 1 --threads 8 --timeout 60 --bind 0.0.0.0:$PORT app:app
+    healthCheckPath: /
+    envVars:
+      - key: BOARDBUDDY_SECRET_KEY
+        sync: false
+      - key: BOARDBUDDY_PASSWORD
+        sync: false
+      # Hosted mode rejects local inference and defaults to no cloud access.
+      - key: BOARDBUDDY_HOSTED
+        value: "1"
+      - key: BOARDBUDDY_AI_PROVIDER
+        value: gemini

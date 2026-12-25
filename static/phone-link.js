@@ -151,6 +151,11 @@
     run.peer?.close();
     if (run.code) leave(run.code);
     start.disabled = !!video;
+    if (video) {
+      start.hidden = true;
+      stop.hidden = true;
+      toggle.hidden = false;
+    }
     stop.disabled = true;
     placeholder.hidden = false;
     timing.textContent = "";
@@ -251,6 +256,7 @@
         placeholder.hidden = true;
         get("phone-state").textContent = "Camera on · Local preview";
         run.ready = true;
+        start.hidden = false;
         start.disabled = false;
       } catch {
         end(run, run.stream ? "Camera opened but preview playback failed" :
@@ -407,6 +413,12 @@
     const run = video ? current : begin();
     start.disabled = true;
     stop.disabled = false;
+    if (video) {
+      toggle.hidden = true;
+      start.hidden = true;
+      stop.hidden = false;
+      stop.textContent = "Stop sharing";
+    }
     status.textContent = "Preparing direct connection";
     deadline(run);
     try {

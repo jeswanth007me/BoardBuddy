@@ -167,6 +167,9 @@ test("preview alone sends no offer or image and invalid code cannot authorize sh
 test("pair and deliver direct frames, replace source, revoke Studio and release phone", async () => {
   const d = devices();
   await d.pair();
+  assert.equal(d.phone.get("phone-toggle").hidden, true);
+  assert.equal(d.phone.get("pair-start").hidden, true);
+  assert.equal(d.phone.get("pair-stop").hidden, false);
   assert.deepEqual(d.requests, [
     { action: "create", offer: "studio" }, { action: "join", code },
     { action: "answer", answer: "phone", code }, { action: "poll", code },
@@ -188,6 +191,8 @@ test("pair and deliver direct frames, replace source, revoke Studio and release 
   assert.deepEqual(d.events, ["boardbuddy-phone-frame", "boardbuddy-phone-frame", "boardbuddy-phone-ended"]);
   d.sender.onclose();
   assert.ok(d.track.ended);
+  assert.equal(d.phone.get("phone-toggle").hidden, false);
+  assert.equal(d.phone.get("pair-stop").hidden, true);
   assert.equal(d.phone.timers.size + d.studio.timers.size, 0);
 });
 

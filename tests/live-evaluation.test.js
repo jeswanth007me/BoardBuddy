@@ -5,7 +5,8 @@ const { readFileSync } = require("node:fs");
 const source = readFileSync(require.resolve("../static/live-evaluation.js"), "utf8");
 
 function studio(options = {}) {
-  const el = () => ({ addEventListener(key, fn) { this[key] = fn; } });
+  const el = () => ({ dataset: {}, focus() { this.focused = true; },
+    getAttribute(k) { return this[k]; }, dispatchEvent(event) { this[event.type]?.(event); }, setAttribute(k, v) { this[k] = v; }, addEventListener(key, fn) { this[key] = fn; } });
   const controls = {};
   const get = id => controls[id] ||= el();
   const model = get("#eval-model");
@@ -21,6 +22,13 @@ function studio(options = {}) {
   }
   const part = get("part");
   part.value = "led";
+  if (options.video || options.audioLab) {
+    const setup = get("#session-setup");
+    setup.open = false;
+    setup.showModal = () => { setup.open = true; };
+    setup.close = () => { setup.open = false; };
+    get("#session-consent-status").hidden = true;
+  }
   if (options.video) {
     get("#eval-start").dataset = { multimodal: "true", household: String(!!options.household) };
     model.selectedOptions[0].dataset.model = "gemini-4-live";
@@ -29,9 +37,30 @@ function studio(options = {}) {
     window.boardBuddyPhoneSource = () => source;
     window.dispatchEvent = event => { window.ended = event.type; };
   }
-  const document = { ...el(), querySelector: get, querySelectorAll: () => [part] };
+  const panel = { dataset: { lesson: "led-blinker" } };
+  if (options.studio) {
+    part.dataset = { project: panel.dataset.lesson };
+    get("#eval-project").value = panel.dataset.lesson;
+    get("#eval-goal").value = "LED indicator";
+    get("#eval-mode").value = "cookbook";
+  }
+  if (options.compact) {
+    eligible.dataset.disclosure = "combined";
+    mic.dataset.media = "Microphone";
+    get("#eval-camera").dataset.media = "Phone images";
+    get("#eval-project").value = "";
+    model.dataset.model = model.selectedOptions[0].dataset.model;
+    delete model.selectedOptions;
+  }
+  const document = { ...el(), querySelector: get, querySelectorAll: sel => sel === "[data-lesson]" ? [panel] : [part] };
   let expiry, tick;
-  vm.runInNewContext(source, {
+  const controlsScript = options.studio || options.audioLab ? readFileSync(require.resolve("../static/studio-controls.js"), "utf8") : "";
+  vm.runInNewContext(controlsScript + "\n" + source, {
+    LiveConversation: class {
+      clear() {}
+      finish() {}
+      receive(event) { engine.caption = event; }
+    },
     Event, performance: { now: () => options.now },
     crypto: { randomUUID: () => "attempt" }, window, document, AbortSignal,
     setTimeout(fn, ms) { assert.equal(ms, 120000); expiry = fn; },
@@ -40,7 +69,8 @@ function studio(options = {}) {
       sources = new Set();
       context = { currentTime: 1, outputLatency: 0.025 };
       nextTime = 0;
-      constructor(settings) { audio.settings = settings; }
+      constructor(settings) { audio.settings = settings; audio.player = this; }
+      async resumeOutput() { this.blocked = false; return true; }
       play() {
         this.lastReject = options.reject;
         if (this.lastReject) return false;
@@ -278,14 +308,132 @@ test("private video needs every choice and cuts both media on revoke, expiry, st
 
 test("household lab sends no plan or parts and still requires camera and disclosure", async () => {
   const s = studio({ video: true, household: true, now: 0 });
+  s.get("#session-setup-open").click();
+  assert.equal(s.get("#session-setup").open, true);
   s.get("#eval-camera").checked = true;
   await s.start();
   assert.equal(s.calls.length, 0);
   s.get("#eval-disclosure").checked = true;
   await s.start();
+  assert.equal(s.get("#session-setup").open, false);
+  assert.equal(s.get("#session-consent-status").hidden, false);
+  assert.equal(s.get("#session-consent-status > summary").textContent, "Session consent active");
   assert.deepEqual(s.calls[0], { action: "start", attempt: "attempt", choice: "primary",
     eligible: true, camera: true, microphone: true, disclosure: true, household: true });
   s.get("#eval-camera").checked = false;
   s.get("#eval-camera").change();
+  assert.equal(s.get("#session-consent-status > summary").textContent, "Session ended · Consent required again");
   assert.ok(s.audio.stopped && s.engine.stopped);
+});
+
+test("Studio sends the accepted snapshot and follows captions, playback, mute and revocation", async () => {
+  const s = studio({ video: true, studio: true, now: 0 });
+  s.get("part").checked = true;
+  s.get("part").change();
+  for (const id of ["#eval-disclosure", "#eval-accepted", "#eval-camera"]) s.get(id).checked = true;
+  await s.start();
+  assert.deepEqual(s.calls[0].studio, { mode: "cookbook", goal: "LED indicator", step: 1, project: "led-blinker" });
+  const status = s.get("#live-status");
+  const speaker = s.get("#audio-speaker-btn");
+  assert.match(status.textContent, /Listening/);
+  assert.equal(status.dataset.state, "listening");
+  assert.equal(s.get("#audio-mic-btn")["aria-pressed"], "true");
+  const event = { input: { text: "What is this?", finished: true } };
+  s.engine.onTranscript(event);
+  assert.equal(s.engine.caption, event);
+  assert.match(status.textContent, /Thinking/);
+  assert.equal(status.dataset.state, "thinking");
+  const pcm = new Uint8Array([0, 32]);
+  s.engine.onAudio(pcm);
+  assert.match(status.textContent, /Speaking/);
+  assert.equal(status.dataset.state, "speaking");
+  s.engine.onInterrupt();
+  assert.match(status.textContent, /Interrupted/);
+  assert.equal(status.dataset.state, "listening");
+  speaker.click();
+  s.engine.onAudio(pcm);
+  assert.doesNotMatch(status.textContent, /Speaking/);
+  assert.equal(speaker["aria-pressed"], "false");
+  speaker.click();
+  assert.equal(speaker["aria-pressed"], "true");
+  s.engine.onAudio(pcm);
+  assert.match(status.textContent, /Speaking/);
+  assert.match(s.get("#eval-metrics").textContent, /3 PCM.*1 muted.*2 scheduled/);
+  s.get("#eval-goal").input();
+  assert.ok(s.engine.stopped && s.audio.stopped && speaker.disabled);
+  assert.equal(s.get("#eval-accepted").checked, false);
+  assert.match(status.textContent, /Disconnected/);
+  assert.equal(status.dataset.state, "disconnected");
+  s.engine.onTranscript({ output: { text: "late" } });
+  assert.equal(s.engine.caption, event);
+});
+
+test("private audio-only speaker resumes suspended playback without another grant", async () => {
+  const s = studio({ audioLab: true });
+  s.get("#session-setup-open").click();
+  assert.equal(s.get("#session-setup").open, true);
+  await s.start();
+  assert.equal(s.get("#session-setup").open, false);
+  assert.equal(s.calls[0].camera, false);
+  const speaker = s.get("#audio-speaker-btn");
+  const pcm = Uint8Array.of(0, 64);
+  s.audio.player.blocked = true;
+  s.audio.player.onOutputChange();
+  assert.equal(speaker.title, "Resume playback");
+  s.engine.onAudio(pcm);
+  assert.match(s.get("#eval-metrics").textContent, /1 blocked.*0 scheduled/);
+  await speaker.click();
+  s.engine.onAudio(pcm);
+  assert.match(s.get("#eval-metrics").textContent, /1 blocked.*1 scheduled/);
+  assert.equal(s.calls.length, 1);
+  s.get("#eval-stop").click();
+  assert.equal(speaker.disabled, true);
+});
+
+test("compact consent requires an explicit lesson, disclosure and both revocable permissions", async () => {
+  for (const revoke of ["#eval-mic", "#eval-camera", "#eval-eligible"]) {
+    const s = studio({ video: true, studio: true, compact: true, now: 0 });
+    const open = s.get("#session-setup-open"), start = s.get("#eval-start");
+    const lesson = s.get("#lesson-choice"), project = s.get("#eval-project");
+    const setup = s.get("#session-setup"), camera = s.get("#eval-camera");
+    open.click();
+    assert.ok(lesson.open && !setup.open && project.focused);
+    project.value = "led-blinker";
+    project.change();
+    assert.ok(s.get("#eval-accepted").disabled);
+    s.get("part").checked = true;
+    s.get("part").change();
+    const accepted = s.get("#eval-accepted");
+    assert.equal(accepted.disabled, false);
+    accepted.checked = true;
+    accepted.change();
+    assert.equal(lesson.open, false);
+    open.click();
+    assert.ok(setup.open);
+    s.mic.click();
+    camera.click();
+    await start.click();
+    assert.equal(s.calls.length, 0);
+    s.eligible.checked = true;
+    s.eligible.change();
+    camera.click();
+    await start.click();
+    assert.equal(s.calls.length, 0);
+    camera.click();
+    assert.equal(start.disabled, false);
+    await start.click();
+    assert.equal(s.calls.length, 1);
+    for (const name of ["eligible", "disclosure", "camera", "microphone", "accepted"]) {
+      assert.equal(s.calls[0][name], true);
+    }
+    open.click();
+    if (revoke === "#eval-eligible") {
+      s.eligible.checked = false;
+      s.eligible.change();
+    } else s.get(revoke).click();
+    assert.ok(s.engine.stopped && s.audio.stopped && !setup.open);
+    assert.equal(camera["aria-pressed"], "false");
+    assert.equal(s.mic["aria-pressed"], "false");
+    assert.ok(!s.eligible.checked && !accepted.checked && start.disabled);
+  }
 });

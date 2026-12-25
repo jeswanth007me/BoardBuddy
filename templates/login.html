@@ -29,6 +29,10 @@
           <input type="hidden" name="next" value="{{ next_path }}">
           <label for="password">Temporary password</label>
           <input id="password" name="password" type="password" autocomplete="current-password" required autofocus>
+          {% if demo_login %}
+          <label><input type="checkbox" name="demo_consent" value="yes" required autocomplete="off">
+            I am an authorized adult professional (18+) in an eligible region. I consent to Google processing submitted questions, inventory and lesson context for enabled Gemini chat. Photos require separate approval. Free-tier data may be reviewed by people and used for improvement. I will exclude personal, student and confidential data.</label>
+          {% endif %}
           <button class="primary-button" type="submit">Sign in</button>
         </form>
         <p class="login-footnote">Use only the HTTPS link provided by the lab owner. Do not share the password in a public channel.</p>

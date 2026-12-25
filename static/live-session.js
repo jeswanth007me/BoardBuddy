@@ -36,12 +36,14 @@
     mic.checked = camera.checked = false;
     camera.disabled = false;
     start.disabled = stop.disabled = true;
+    status.setAttribute("data-state", "disconnected");
     status.textContent = message + " · Microphone off · Camera off";
     count.textContent = "";
     refreshAudio();
   }
 
   function indicate(run) {
+    status.setAttribute("data-state", "listening");
     status.textContent = "Local mock connected · Microphone on · Camera " +
       (run.camera ? "enabled for local counting" : "off");
   }
@@ -78,6 +80,7 @@
     start.disabled = camera.disabled = true;
     stop.disabled = false;
     refreshAudio();
+    status.setAttribute("data-state", "connecting");
     status.textContent = "Connecting locally · Microphone pending · Camera off";
     run.expiry = setTimeout(() => finish(run, "Test expired"), 120000);
     try {

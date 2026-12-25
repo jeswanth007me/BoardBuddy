@@ -1,10 +1,10 @@
 # BoardBuddy
 
-BoardBuddy is a local-first electronics lab assistant for reviewing component photos and preparing a simple ESP32 temperature-monitor build. It sends supported photos only to Ollama running on `localhost` with `gemma3:4b`; it has no cloud image service or analytics.
+BoardBuddy is an electronics teaching prototype. Start with a goal, confirm equipment and accept a plan before assembly. Photos cannot establish electrical safety.
 
-## Project status
+## MVP release
 
-**BoardBuddy is an early-stage prototype.** The current implementation focuses on local AI-assisted component photo review and a simple ESP32 temperature-monitor checklist. The broader vision—persistent project memory, structured circuit validation, voice-guided tutoring, document ingestion, and hardware diagnostics—is planned work, not a claim that those capabilities are already implemented.
+Local development defaults to Ollama. The [Render blueprint](docs/DEPLOYMENT.md) provides a public landing page and protected Studio with inference disabled. An authorized professional demonstration can use the existing Gemini adapter in a separate, restricted process. See the [release checklist](docs/RELEASE_CHECKLIST.md), [image acceptance procedure](docs/IMAGE_ACCEPTANCE.md) and [private Live evaluation](docs/LIVE_EVALUATION.md). The local setup instructions below describe the Ollama workflow.
 
 ### Product documentation
 

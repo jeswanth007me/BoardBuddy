@@ -8,7 +8,7 @@ const code = ["live-transport", "live-engine", "teacher-chat", "live-conversatio
 async function lab() {
   const controls = {}, requests = [], copies = [], playback = [], sockets = [];
   const element = () => ({
-    children: [], textContent: "", scrollHeight: 10, scrollTop: 0, clientHeight: 10,
+    children: [], dataset: {}, textContent: "", scrollHeight: 10, scrollTop: 0, clientHeight: 10,
     addEventListener(name, fn) { this[name] = fn; },
     append(...nodes) { this.children.push(...nodes); },
     insertBefore(node, other) { this.children.splice(this.children.indexOf(other), 0, node); },
@@ -72,6 +72,9 @@ const voice = { parts: [{ text: "do not duplicate" },
 
 test("native partials update the same two bubbles and copy only on click", async () => {
   const s = await lab();
+  const consent = s.get("#session-consent-status");
+  assert.equal(consent.hidden, false);
+  assert.equal(consent.dataset.state, "active");
   assert.ok(s.get("#copy-conversation").disabled);
   s.send({ interimInputTranscription: { text: "Which" } });
   s.send({ interimInputTranscription: { text: "What is" } });
@@ -89,6 +92,8 @@ test("native partials update the same two bubbles and copy only on click", async
   assert.equal(s.copies.length, 0);
   s.get("#eval-stop").click();
   assert.ok(s.socket.closed);
+  assert.equal(consent.dataset.state, "ended");
+  assert.equal(s.get("#session-consent-status > summary").textContent, "Session ended · Consent required again");
   s.send({ inputTranscription: { text: "detached" } });
   await s.get("#copy-conversation").click();
   assert.deepEqual(s.copies, ["You: What is this?\n\nBoardBuddy: A mug."]);

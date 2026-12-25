@@ -13,6 +13,27 @@ class LiveAudio {
       ? Math.min(maxQueueMs, 1500) / 1000 : 1;
   }
 
+  get blocked() {
+    return !!this.context && this.context.state !== "running";
+  }
+
+  async resumeOutput() {
+    const context = this.context;
+    if (!context) return false;
+    let timer;
+    try {
+      // Invoke resume synchronously on the Start or Speaker click, before any network work.
+      await Promise.race([context.resume(), new Promise(resolve => {
+        timer = setTimeout(resolve, 3000);
+      })]);
+      return this.context === context && !this.blocked;
+    } catch {
+      return false;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   async start(onChunk, onFailure, authorize) {
     if (this.context) throw new Error("Microphone already started.");
     if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia ||
@@ -27,7 +48,12 @@ class LiveAudio {
       onFailure(cancelled);
     };
     try {
-      await context.resume();
+      if (!await this.resumeOutput()) throw Error("Playback blocked");
+      context.onstatechange = () => {
+        if (!active()) return;
+        if (this.blocked) this.interrupt();
+        this.onOutputChange?.();
+      };
       if (active() && authorize) await authorize();
       if (!active()) return;
       if (context.sampleRate !== 48000) throw new Error("Unsupported sample rate.");
@@ -57,9 +83,10 @@ class LiveAudio {
         }
       };
       this.input.connect(node);
-    } catch {
+    } catch (error) {
       if (!active()) return;
       this.stop();
+      if (error.message === "Playback blocked") throw error;
       throw new Error("Microphone unavailable. Check browser permissions.");
     }
   }
@@ -72,6 +99,7 @@ class LiveAudio {
   play(bytes) {
     const ctx = this.context;
     if (!ctx || ctx.state === "closed") return this.#reject("stale");
+    if (this.blocked) return this.#reject("blocked");
     if (!(bytes instanceof Uint8Array) || !bytes.length || bytes.length % 2 ||
         bytes.length > 48000) return this.#reject("invalid");
 
@@ -96,7 +124,12 @@ class LiveAudio {
       source = ctx.createBufferSource();
       source.buffer = buffer;
       source.connect(ctx.destination);
-      source.onended = () => this.#release(source);
+      source.onended = () => {
+        if (!this.sources.has(source)) return;
+        this.#release(source);
+        this.onPlayed?.();
+        if (!this.sources.size) this.onDrain?.();
+      };
       const start = Math.max(ctx.currentTime, this.nextTime);
       source.start(start);
       this.sources.add(source);
@@ -143,6 +176,7 @@ class LiveAudio {
     this.node?.port.close();
     this.node?.disconnect();
     this.stream = this.input = this.node = null;
+    if (context) context.onstatechange = null;
     context?.close().catch(() => {});
     return cancelled;
   }

@@ -3,7 +3,12 @@
   <h2 id="consent-title">Review one image for Google Gemini</h2>
   <img alt="Frozen selection for this consent request">
   <p>Check for faces, personal details and sensitive information. Photos may contain location metadata.</p>
-  <p>Confirming authorizes one use of this image for Google Gemini within 60 seconds.
+  {% if teacher_vision %}
+  <div id="teacher-disclosure" hidden>
+    <p>Send this exact image once to Google Gemini within 60 seconds. Google may use it for improvement and people may review it. Exclude personal or sensitive material.</p>
+  </div>
+  {% endif %}
+  <p id="preview-disclosure">Confirming authorizes one use of this image for Google Gemini within 60 seconds.
     BoardBuddy will receive the image to check permission. Gemini inference is disabled, so nothing goes to Google.</p>
   <form method="dialog">
     <button class="small-button" value="cancel" autofocus>Cancel</button>

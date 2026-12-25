@@ -141,3 +141,29 @@ Codex reproduced a delayed anonymous response clearing the rotated phone cookie 
 ## December 24 native live transcription
 
 OpenAI Codex adapted the existing [Relay useLiveBridge.ts handleEvent and pushTranscript](https://github.com/faith-ogun/Relay/blob/8fa8af479a352459b7d4ca3ec88ff155aded060b/frontend/hooks/useLiveBridge.ts) approach at revision 8fa8af479a352459b7d4ca3ec88ff155aded060b (faith-ogun and contributors, [Apache 2.0](licenses/Relay-Apache-2.0.txt)). The modified event path in static/live-engine.js reads native speaker transcripts, skips duplicate model text and suppresses interrupted output. BoardBuddy's shared bubble renderer, in-memory incremental updates, clipboard action and synthetic tests replace the React state and final-only behavior. No new dependencies or upstream assets. Consulted the [Gemini Live protocol](https://ai.google.dev/api/live) and [audio transcription guide](https://ai.google.dev/gemini-api/docs/live-guide#audio-transcription) for the native setup and event fields. No new provider session was used for this change.
+
+## December 25 Studio integration
+
+OpenAI Codex reused BoardBuddy’s existing adaptations of [Relay](https://github.com/faith-ogun/Relay/tree/8fa8af479a352459b7d4ca3ec88ff155aded060b) by faith-ogun and contributors, revision 8fa8af479a352459b7d4ca3ec88ff155aded060b, under [Apache 2.0](licenses/Relay-Apache-2.0.txt). The private Studio shares the camera panel, voice controls, teacher bubbles, native caption events, playback interruption and bounded frame dispatch. Flask binds the confirmed catalog lesson and active intent to the session setup. Existing notices apply. No new upstream material or dependencies were imported.
+
+Codex integrated the existing Friendly Education styles and shared Studio controls, added browser-native camera framing and fullscreen behavior, and connected playback completion to the Live status display. Mock tests exercise the controls and transcript path. The existing Relay playback and caption attribution above applies. No additional external code, assets, dependencies or provider calls were used.
+
+### December 25 MVP freeze
+
+OpenAI Codex updated the existing Relay-derived PCM handler and playback code above for MIME whitespace, suspended output and local diagnostics. Codex connected BoardBuddy’s existing upload consent and Gemini adapter to teacher attachments and added mocked regressions. The same revision, license and notices apply. No new external source or assets were imported.
+
+OpenAI Codex reused the existing BoardBuddy session dialog in the isolated audio lab and checked microphone-only consent, dismissal and camera isolation with mocked tests. No new third-party code or assets were added.
+
+### Offline speaker diagnosis
+
+OpenAI Codex compared b509f22 and the working tree with the existing [Relay audio hook](https://github.com/faith-ogun/Relay/blob/8fa8af479a352459b7d4ca3ec88ff155aded060b/frontend/hooks/useLiveBridge.ts) at revision 8fa8af479a352459b7d4ca3ec88ff155aded060b, Apache 2.0. The offline check uses original synthetic beeps and BoardBuddy's existing mock transport and player. It changes the requested context rate for comparison. No new upstream code, recordings or dependencies were incorporated.
+
+OpenAI Codex connected the existing synthetic speaker fixture to the active offline Studio mock engine and microphone context for comparison with standalone playback. Added a regression for continued capture, mute and independent cleanup. No upstream code, new assets or dependencies were imported.
+
+### Final Studio UI freeze
+
+OpenAI Codex reused BoardBuddy’s own Studio styles and controls to separate lesson choice from the compact consent dialog, combine eligibility and disclosure, and retain independent media permissions. Added rendered-template and mocked control tests. No external material, new dependencies or provider requests were used for these UI changes.
+
+### Final release preparation
+
+OpenAI Codex verified the consent UI offline with a temporary [portable Chromium distribution](https://www.npmjs.com/package/@sparticuz/chromium/v/158.0.1) (package 158.0.1, MIT packaging, Chromium 158.0.8127.0 under its BSD-style and third-party licenses). The published package integrity was checked. The unmodified executable stayed outside the project and is not distributed. No setup scripts or new browser dependencies were added to the application. Codex reviewed [Render's blueprint reference](https://render.com/docs/blueprint-spec), [free service constraints](https://render.com/docs/free) and Google's terms, regions and pricing linked in DEPLOYMENT.md on December 25, 2026. These are documentation references only. Codex prepared the hosted configuration, existing adapter gates, mocked tests and release instructions. The Render manifest uses [Gunicorn 27.0.1](https://pypi.org/project/gunicorn/27.0.1/) as an unmodified MIT-licensed dependency. No provider inference or deployment was performed.

@@ -725,7 +725,7 @@ function appendChatMessage(sender, text, isError = false) {
 async function sendChatMessage(message) {
   const text = (message || "").trim();
   if (!text) return;
-  if (chatInFlight) return; // Prevent overlapping chat submissions
+  if (chatInFlight || chatInput?.disabled) return; // Prevent overlapping or disabled chat submissions
 
   const version = planVersion;
   const step = currentStepIndex;
@@ -773,7 +773,7 @@ async function sendChatMessage(message) {
       return;
     }
     if (!response.ok) {
-      appendChatMessage("assistant", `⚠️ ${data.error || "Could not get an answer from the local model."}`, true);
+      appendChatMessage("assistant", `⚠️ ${data.error || "Could not get an answer."}`, true);
     } else {
       appendChatMessage("assistant", data.reply || "No reply generated.");
     }
@@ -782,7 +782,7 @@ async function sendChatMessage(message) {
     if (err.name === "AbortError") {
       appendChatMessage("assistant", "⚠️ Request timed out after 20s. Try asking a shorter question or retry.", true);
     } else {
-      appendChatMessage("assistant", `⚠️ Connection error: ${err.message}. Check that Ollama is running.`, true);
+      appendChatMessage("assistant", `⚠️ Connection error: ${err.message}.`, true);
     }
   } finally {
     window.clearTimeout(timeoutId);

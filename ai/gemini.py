@@ -1,4 +1,4 @@
-"""Gemini REST adapter. Deliberately disconnected from Flask in Phase 1A."""
+"""Gemini REST adapter. Teacher image requests require explicit server and image approval."""
 
 import base64
 import json

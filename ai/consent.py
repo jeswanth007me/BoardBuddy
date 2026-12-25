@@ -15,6 +15,7 @@ class _Grant:
     provider: str
     image_digest: str
     expires_at: float
+    send: bool
 
 
 class ConsentLimit(Exception):
@@ -30,7 +31,7 @@ class ImageConsents:
         self._grants = {}
         self._issued = []
 
-    def issue(self, sid, provider, image_digest):
+    def issue(self, sid, provider, image_digest, *, send=False):
         token = secrets.token_urlsafe(32)
         with self._lock:
             now = self._clock()
@@ -47,11 +48,11 @@ class ImageConsents:
             }
             # A new selection supersedes any earlier permission in this session.
             self._grants[sid] = _Grant(
-                hashlib.sha256(token.encode()).digest(), provider, image_digest, now + self.ttl
+                hashlib.sha256(token.encode()).digest(), provider, image_digest, now + self.ttl, send
             )
         return token
 
-    def consume(self, sid, provider, image_bytes, token):
+    def consume(self, sid, provider, image_bytes, token, *, send=False):
         token_hash = hashlib.sha256(token.encode()).digest()
         digest = hashlib.sha256(image_bytes).hexdigest()
         with self._lock:
@@ -62,6 +63,7 @@ class ImageConsents:
             del self._grants[sid]
             return (
                 self._clock() < grant.expires_at
+                and grant.send == send
                 and grant.provider == provider
                 and hmac.compare_digest(grant.image_digest, digest)
             )

@@ -1,17 +1,17 @@
 :root {
   color-scheme: light;
-  --paper: #f5f4ef;
-  --surface: #fffefa;
-  --ink: #202b27;
-  --muted: #66736c;
-  --line: #d9ded6;
-  --green: #17775e;
-  --green-soft: #e3f2e9;
-  --orange: #be542e;
-  --orange-soft: #fff0e4;
-  --blue: #345f9c;
-  --blue-soft: #eaf0fa;
-  --yellow: #f4cf62;
+  --paper: #F8F7FC;
+  --surface: #ffffff;
+  --ink: #29243D;
+  --muted: #706B82;
+  --line: #E4E0EF;
+  --green: #7659D6;
+  --green-soft: #D5F3E5;
+  --orange: #805727;
+  --orange-soft: #FFE8C5;
+  --blue: #7659D6;
+  --blue-soft: #E8DFFF;
+  --yellow: #FFE8C5;
   --radius: 8px;
   font-family: "Trebuchet MS", "Segoe UI", sans-serif;
   color: var(--ink);
@@ -24,8 +24,8 @@ body {
   margin: 0;
   min-width: 320px;
   background-color: var(--paper);
-  background-image: radial-gradient(#d8ddd3 0.65px, transparent 0.65px);
-  background-size: 17px 17px;
+  background-image: radial-gradient(#e8dfff 0.7px, transparent 0.7px);
+  background-size: 20px 20px;
 }
 
 button, input { font: inherit; }
@@ -518,7 +518,7 @@ h3 { margin: 0; font-size: 13px; letter-spacing: 0; }
 
 .command-panel-left .monitor-view {
   position: relative;
-  background: #101614;
+  background: var(--blue-soft);
   border-radius: var(--radius);
   min-height: 280px;
   max-height: 48vh;
@@ -529,10 +529,12 @@ h3 { margin: 0; font-size: 13px; letter-spacing: 0; }
 }
 
 .command-panel-left .monitor-view img {
+  display: block;
   width: 100%;
   height: 100%;
   max-height: 48vh;
   object-fit: contain;
+  background: var(--blue-soft);
 }
 
 .monitor-meta-row {

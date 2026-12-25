@@ -63,6 +63,78 @@ class EvaluationTests(unittest.TestCase):
         self.enterContext(patch.object(app, "PHONE_LINKS", app.PhoneLinks()))
         return dict(START, camera=True, accepted=True, disclosure=True, parts=["led"])
 
+    def test_private_studio_mounts_one_camera_and_teacher_without_student_apis(self):
+        self.multimodal()
+        page = self.client.get("/monitor", base_url=BASE).text
+        for hook in ("paired-video", "audio-mic-btn", "audio-speaker-btn", "chat-feed",
+                     "eval-project", "eval-goal", "eval-mode", "live-status"):
+            self.assertEqual(page.count(f'id="{hook}"'), 1)
+        for mode in app.INTENTION_FIELDS:
+            self.assertIn(f'value="{mode}"', page)
+        self.assertIn("BoardBuddy Studio", page)
+        self.assertEqual(page.count('id="camera-fullscreen"'), 1)
+        self.assertEqual(page.count('id="copy-conversation"'), 1)
+        self.assertIn('id="live-status" role="status" data-state="disconnected"', page)
+        self.assertRegex(page, r'(?s)<details class="advanced-section">[^<]*<summary>Advanced diagnostics</summary>\s*<small id="eval-metrics">')
+        self.assertNotIn("monitor.js", page)
+        self.assertNotIn("image-consent.js", page)
+        self.assertNotIn("/dashboard", page)
+        self.assertNotIn('id="chat-form"', page)
+
+    def test_neutral_studio_and_compact_revocable_consent(self):
+        for video in (False, True):
+            if video:
+                self.multimodal()
+            page = self.client.get("/monitor", base_url=BASE).text
+            self.assertEqual(page.count("<dialog "), 1)
+            dialog = page.split("<dialog ", 1)[1].split("</dialog>", 1)[0]
+            self.assertEqual(dialog.count('type="checkbox"'), 1)
+            self.assertNotIn(" checked", dialog)
+            self.assertNotIn("<select", dialog)
+            self.assertNotIn("ESP32", dialog)
+            self.assertNotIn("diagnostics", dialog)
+            self.assertIn("18 or older", dialog)
+            self.assertIn("People may review", dialog)
+            self.assertIn('id="eval-mic" aria-pressed="false"', dialog)
+            self.assertIn('id="eval-start"', dialog)
+            self.assertNotIn('<details class="advanced-section" open', page)
+            self.assertEqual(page.count('id="eval-stop"'), 1)
+            if video:
+                self.assertIn('id="eval-camera" aria-pressed="false"', dialog)
+                self.assertIn("once per second", dialog)
+                self.assertIn('<details id="lesson-choice">', page)
+                self.assertIn('<option value="">Choose an experiment</option>', page)
+                self.assertNotRegex(page, r"<option[^>]* selected")
+                self.assertNotRegex(page, r"<div data-lesson=[^>]+(?<!hidden)>")
+                self.assertNotIn("lab-part", dialog)
+                self.assertNotIn("eval-accepted", dialog)
+                self.assertNotIn("teacher-attach", page)
+        self.post.assert_not_called()
+
+    def test_private_studio_rejects_invalid_context(self):
+        data = self.multimodal()
+        project = app.AVAILABLE_PROJECTS["ldr-sensor"]
+        studio = dict(mode="idea", goal="Study a nightlight", project=project["id"], step=2)
+        data.update(studio=studio, parts=[item["id"] for item in project["required_parts"]])
+        for changes in (dict(step=True), dict(step=99), dict(mode="other"), dict(project=[]),
+                        dict(goal="x"*201), dict(instruction="untrusted")):
+            self.assertEqual(self.request(dict(data, studio=dict(studio, **changes))).status_code, 400)
+        self.assertEqual(self.request(dict(data, parts=data["parts"][:-1])).status_code, 400)
+        self.post.assert_not_called()
+
+    def test_private_studio_binds_catalog_step_parts_and_goal_before_issuance(self):
+        data = self.multimodal()
+        project = app.AVAILABLE_PROJECTS["ldr-sensor"]
+        studio = dict(mode="idea", goal="Study a nightlight", project=project["id"], step=2)
+        data.update(studio=studio, parts=[item["id"] for item in project["required_parts"]])
+        with patch.object(app.PHONE_LINKS, "streaming", return_value=True):
+            response = self.request(data)
+        self.assertEqual(response.status_code, 200, response.json.get("error"))
+        prompt = response.json["setup"]["systemInstruction"]["parts"][0]["text"]
+        for expected in (project["title"], '"step": 2', "Study a nightlight", '"mode": "idea"', "Never authorize power"):
+            self.assertIn(expected, prompt)
+        self.assertNotIn("nightlight", str(self.events))
+
     def test_video_preflight_credential_free_and_no_devices(self):
         data = self.multimodal()
         self.preflight()
@@ -185,6 +257,12 @@ class EvaluationTests(unittest.TestCase):
             self.assertEqual(result.status_code, expected)
         page = c.get("/monitor", base_url=BASE)
         self.assertIn(b"live-evaluation.js", page.data)
+        self.assertIn(b"studio-controls.js", page.data)
+        self.assertIn('<dialog id="session-setup"', page.text)
+        self.assertNotIn('id="eval-camera"', page.text)
+        self.assertLess(page.text.index('</dialog>'), page.text.index('id="eval-stop"'))
+        self.assertEqual(page.text.count('id="audio-speaker-btn"'), 1)
+        self.assertNotIn(b"teacher-attach", page.data)
         self.assertNotIn(b"monitor.js", page.data)
         self.assertIn("camera=()", page.headers["Permissions-Policy"])
         for secret in (self.key, self.password):

@@ -1,68 +1,37 @@
-<!doctype html>
-<html lang="en">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="csrf-token" content="{{ csrf_token() }}">
-  <title>BoardBuddy | Private Gemini 4 Live lab</title>
-  <link rel="stylesheet" href="/static/styles.css">
-  <link rel="stylesheet" href="/static/phone-link.css">
-  {% if not preflight %}
-  {% for script in ('live-audio', 'live-transport', 'live-engine', 'live-frames', 'phone-qr', 'phone-link') %}
-  <script src="/static/{{ script }}.js" defer></script>
-  {% endfor %}
-  {% endif %}
-</head>
-<body>
-<main class="app-shell">
-  <form class="logout-form" action="/logout" method="post">
-    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-    <button type="submit">Sign out</button>
-  </form>
-  <h1>Private engineering evaluation</h1>
-  {% if preflight %}
-  <p><strong>Offline authorization check.</strong> All choices are simulated. Camera, microphone and provider access are disabled.</p>
-  {% if lab_origin %}<p id="lab-route" hidden><a id="lab-monitor" href="{{ lab_origin }}/monitor">Open the private lab</a></p>{% endif %}
-  {% else %}
-  <section class="phone-link">
-    <p>Use your own phone on trusted Wi-Fi. Pairing shares a preview with this laptop only. Scan within two minutes. The phone camera stops within two minutes of the camera request, including preview time.</p>
-    <button id="pair-start" type="button">Connect phone</button>
-    <button id="pair-stop" type="button" disabled>Disconnect phone</button>
-    <canvas id="pair-qr" hidden aria-label="Private phone invitation"></canvas>
-    <details id="pair-manual" hidden><summary>Pairing code</summary><output id="pair-code"></output></details>
-    <input id="pair-jpeg" type="checkbox" hidden disabled>
-    <p id="pair-status" role="status">No phone connected</p>
-    <small id="phone-timing"></small>
-    <p id="paired-placeholder">Scan the QR code and share your camera.</p>
-    <video id="paired-video" width="360" muted autoplay playsinline hidden></video>
-    <img id="paired-image" hidden alt="">
-  </section>
-  {% endif %}
-  <fieldset id="live-test">
-    {% if not project %}
-    <legend>Household object recognition</legend>
-    <p>Use a plain mug or spoon. Ask what is visible, move or replace the object, then ask what changed. No electronics or experiment required.</p>
-    {% else %}
-    <legend>{{ project.title }} · Step 1 · Inventory with power disconnected</legend>
-    <p>{{ project.summary }} Select only equipment you have confirmed. At least one part is required.</p>
-    {% for part in project.required_parts %}
-    <label><input type="checkbox" name="lab-part" value="{{ part.id }}" autocomplete="off"> {{ part.name }}</label><br>
+{% if project %}
+  <details id="lesson-choice">
+    <summary>Choose your experiment and confirm parts</summary>
+    <label>Learning mode
+      <select id="eval-mode" autocomplete="off">
+        <option value="discover">Discover</option><option value="idea">Own idea</option><option value="cookbook">Cookbook</option>
+      </select>
+    </label>
+    <label>Goal or cookbook title (exclude personal information)
+      <input id="eval-goal" maxlength="200" autocomplete="off">
+    </label>
+    <label>Experiment
+      <select id="eval-project" autocomplete="off">
+        <option value="">Choose an experiment</option>
+        {% for key, item in projects.items() %}
+        <option value="{{ key }}">{{ item.title }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    {% for key, item in projects.items() %}
+    <div data-lesson="{{ key }}" hidden>
+      <p>{{ item.summary }} Confirm only parts you have.</p>
+      {% for part in item.required_parts %}
+      <label><input type="checkbox" name="lab-part" data-project="{{ key }}" value="{{ part.id }}" autocomplete="off"> {{ part.name }}</label><br>
+      {% endfor %}
+      <label>Current step (later steps require all parts)
+        <select id="step-{{ key }}" autocomplete="off" disabled>
+          {% for step in item.steps %}<option value="{{ loop.index }}">{{ loop.index }}</option>{% endfor %}
+        </select>
+      </label>
+    </div>
     {% endfor %}
-    <label><input type="checkbox" id="eval-accepted" autocomplete="off"> I accept this plan and confirm the selected parts.</label>
-    {% endif %}
-    <p>One attempt, up to 120 seconds including setup. Google receives your microphone and sampled phone images{% if project %}, plus the lesson and selected parts{% endif %}. Free-tier inputs and responses are used to improve products and may be reviewed by people. Exclude personal, student, third-party, confidential and sensitive content. Stopping cannot recall data already sent.</p>
-    <select id="eval-model" aria-label="Model"><option value="primary" data-model="gemini-4-live">gemini-4-live</option></select><br>
-    <label><input type="checkbox" id="eval-eligible" autocomplete="off"> I am 18 or older and authorized for private professional engineering evaluation. Audience and regions have been verified.</label><br>
-    <label><input type="checkbox" id="eval-disclosure" autocomplete="off"> I understand Google's free-tier data use and consent to sharing {% if project %}this lesson and confirmed parts{% else %}my household object observations{% endif %}.</label><br>
-    <label><input type="checkbox" id="eval-mic" autocomplete="off"> I consent to streaming my laptop microphone to Google for this session.</label><br>
-    <label><input type="checkbox" id="eval-camera" autocomplete="off"> I consent to continuously sharing sampled phone images with Google at up to one frame per second for this session.</label><br>
-    <button id="eval-start" data-multimodal="true" data-household="{{ 'false' if project else 'true' }}" data-preflight="{{ 'true' if preflight else 'false' }}" disabled>{{ 'Run offline check' if preflight else 'Start Gemini Live' }}</button>
-    <button id="eval-stop" {% if preflight %}hidden{% endif %} disabled>Stop all media</button>
-    <p id="live-status" role="status">Disconnected</p>
-    <small id="eval-metrics"></small>
-  </fieldset>
-  {% if not preflight %}{% include "live_conversation.html" %}{% endif %}
-</main>
-  <script src="/static/live-evaluation.js" defer></script>
-</body>
-</html>
+    <label><input type="checkbox" id="eval-accepted" autocomplete="off" disabled> I accept this plan and confirm the selected parts.</label>
+  </details>
+{% endif %}
+{% set with_phone = true %}
+{% include "live_evaluation.html" %}

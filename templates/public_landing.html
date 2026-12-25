@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f5f4ef">
+  <title>BoardBuddy | Electronics teacher</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='styles.css') }}">
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <a class="brand" href="/" aria-label="BoardBuddy home">
+        <span class="brand-mark" aria-hidden="true">BB</span>
+        <span>BoardBuddy</span>
+      </a>
+      <a class="camera-link" href="{{ url_for('login') }}">Sign in</a>
+    </header>
+    <main>
+      <section class="intro-row" aria-labelledby="page-title">
+        <div>
+          <p class="eyebrow">YOUR ELECTRONICS TEACHER</p>
+          <h1 id="page-title">Learn from the parts on your bench.</h1>
+          <p class="intro-copy">BoardBuddy helps you explore electronics: confirm your equipment, choose a project, and learn with a teacher that keeps your plan in view.</p>
+          <a class="primary-button" href="{{ url_for('login') }}">Sign in to your lab</a>
+        </div>
+        <aside class="safety-note" aria-label="Safety guidance">
+          <span class="safety-icon" aria-hidden="true">!</span>
+          <div>
+            <strong>Before you wire</strong>
+            <p>Disconnect all power. Check exact board and sensor pinouts. BoardBuddy does not electrically verify connections.</p>
+          </div>
+        </aside>
+      </section>
+    </main>
+    <footer class="footer-note">
+      <span class="footer-mark" aria-hidden="true">BB</span>
+      <p><strong>BoardBuddy does not electrically verify a real circuit.</strong> Always inspect connections against official datasheets before applying power. Never use mains electricity.</p>
+    </footer>
+  </div>
+</body>
+</html>

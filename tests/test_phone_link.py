@@ -117,6 +117,9 @@ class OfflinePhoneTests(unittest.TestCase):
                           page.headers["Permissions-Policy"])
             scripts = re.findall(r'src="(/static/[^"]+\.js)"', page.text)
             self.assertIn("/static/phone-link.js", scripts)
+            if path == "/monitor":
+                self.assertIn("/static/speaker-check.js", scripts)
+                self.assertEqual(page.text.count('id="speaker-check"'), 1)
             for script in scripts:
                 with self.phone.get(script, base_url="https://localhost") as asset:
                     self.assertEqual(asset.status_code, 200, script)
@@ -269,8 +272,12 @@ class OfflinePhoneTests(unittest.TestCase):
             return client.post("/api/offline/link", base_url=origin, json=dict(action=action, **data),
                                headers=headers)
 
-        for path in ("/dashboard", "/monitor", "/", "/api/health", "/api/inventory", "/api/projects"):
+        for path in ("/dashboard", "/monitor", "/api/health", "/api/inventory", "/api/projects"):
             self.assertIn(client.get(path, base_url=origin).status_code, (302, 401, 403))
+        landing = client.get("/", base_url=origin)
+        self.assertEqual(landing.status_code, 200)
+        self.assertIn(b'href="/login"', landing.data)
+        self.assertNotIn(b'id="image-input"', landing.data)
         for path in ("/api/live/session", "/api/live/evaluation", "/api/relay/frame", "/api/analyze"):
             self.assertEqual(client.post(path, base_url=origin, headers=headers, json={}).status_code, 401)
         self.assertEqual(post("create", offer=SDP).status_code, 403)

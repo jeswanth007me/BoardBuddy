@@ -32,10 +32,11 @@ function setup(delayPermission = false, options = {}) {
   let grant;
   const permission = new Promise(resolve => { grant = () => resolve(stream); });
   class AudioContext {
+    state = options.initialState || "running";
     sampleRate = 48000;
     currentTime = 2;
     audioWorklet = { addModule() {} };
-    resume() {}
+    resume() { options.resume?.(this); }
     createMediaStreamSource() { return { connect() {}, disconnect() {} }; }
     createBuffer(_, count, rate) {
       assert.equal(rate, 24000);
@@ -52,7 +53,7 @@ function setup(delayPermission = false, options = {}) {
     disconnect() {}
   }
   const audio = vm.runInNewContext(script("live-audio") + "\nnew LiveAudio(options)", {
-    options,
+    options, setTimeout, clearTimeout,
     AudioContext, AudioWorkletNode, Uint8Array, window: { isSecureContext: true, AudioContext, AudioWorkletNode },
     navigator: { mediaDevices: { getUserMedia(opts) {
       assert.equal(opts.video, false);
@@ -293,4 +294,52 @@ test("mic worklet keeps sending during playback, interruption and a new response
   audio.stop();
   send();
   assert.equal(sent, 3);
+});
+
+test("only natural completion of the last queued source signals playback drain", async () => {
+  const { audio } = setup();
+  let drained = 0;
+  audio.onDrain = () => drained++;
+  await audio.start();
+  const pcm = new Uint8Array(4800);
+  audio.play(pcm);
+  audio.play(pcm);
+  const [first, last] = audio.sources;
+  first.onended();
+  assert.equal(drained, 0);
+  last.onended();
+  assert.equal(drained, 1);
+  audio.play(pcm);
+  const late = [...audio.sources][0].onended;
+  audio.interrupt();
+  late();
+  assert.equal(drained, 1);
+  audio.stop();
+});
+
+test("Start resumes in the gesture and blocks authorization if still suspended", async () => {
+  const events = [];
+  const { audio } = setup(false, { initialState: "suspended", resume: () => events.push("resume") });
+  const pending = audio.start(null, null, () => events.push("authorize"));
+  assert.deepEqual(events, ["resume"]);
+  await assert.rejects(pending, /Playback blocked/);
+  assert.deepEqual(events, ["resume"]);
+  assert.equal(audio.context, null);
+});
+
+test("context interruption discards queued voice and resume accepts only fresh PCM", async () => {
+  const { audio } = setup(false, { resume(ctx) { ctx.state = "running"; } });
+  await audio.start();
+  const pcm = Uint8Array.of(0, 64);
+  assert.ok(audio.play(pcm));
+  const first = [...audio.sources][0];
+  audio.context.state = "interrupted";
+  audio.context.onstatechange();
+  assert.ok(first.stopped);
+  assert.equal(audio.play(pcm), false);
+  assert.equal(audio.lastReject, "blocked");
+  assert.ok(await audio.resumeOutput());
+  assert.ok(audio.play(pcm));
+  assert.equal(audio.sources.size, 1);
+  audio.stop();
 });

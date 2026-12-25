@@ -1,7 +1,7 @@
 <p class="privacy-note">
   Uploads and live relay frames travel through the BoardBuddy server, which runs remotely when hosted in GitHub Codespaces.
   {% if cloud_images %}
-    Google Gemini is in consent preview mode. Only manual reviews are available. No images go to Google.
+    {% if teacher_vision %}Only a separately approved teacher attachment can go to Google Gemini. Other reviews test consent only.{% else %}Google Gemini is in consent preview mode. Only manual reviews are available. No images go to Google.{% endif %}
   {% else %}
     Ollama analyzes selected images on the BoardBuddy host. No images go to Google.
   {% endif %}

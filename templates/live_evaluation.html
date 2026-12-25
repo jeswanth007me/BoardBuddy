@@ -1,28 +1,38 @@
-<fieldset id="live-test">
-  {% if preflight %}
-  <legend>Offline authorization check</legend>
-  {% if lab_origin %}
-  <p id="lab-route" hidden>Use the private HTTPS address in a new tab.
-    <a id="lab-monitor" href="{{ lab_origin }}/monitor" target="_blank" rel="noopener noreferrer">Open the private lab</a>
-    and sign in there. No sign-in data is transferred.</p>
-  {% endif %}
-  <p>Test the login and consent checks only. No Gemini connection, microphone, camera or token.</p>
-  {% else %}
-  <legend>Gemini Live · Restricted engineering evaluation</legend>
-  <p>Real cloud audio for up to two minutes. Google may use free-tier data to improve its products.
-    Keep personal or sensitive information and other people’s voices out of the test. Camera sharing is off. One attempt is authorized, even if stopped early.</p>
-  {% endif %}
-  <label>Model
-    <select id="eval-model" autocomplete="off">
-      <option value="{{ choice }}" data-model="{{ live_models[choice] }}">{{ live_models[choice] }}{% if choice == "fallback" %} (manual fallback){% endif %}</option>
-    </select>
-  </label>
-  <label><input type="checkbox" id="eval-eligible" autocomplete="off">
-    I am 18 or older and authorized for this private professional test. Regional and audience eligibility have been verified.</label>
-  <label><input type="checkbox" id="eval-mic" autocomplete="off">
-    {% if preflight %}Simulate microphone consent for this offline check only.{% else %}I consent to streaming my microphone to Google for this session{% if allow_resume %}, including a possible same-model reconnect{% endif %}.{% endif %}</label>
-  <button type="button" id="eval-start" class="small-button" {% if preflight %}data-preflight="true"{% endif %} disabled>{{ "Run offline check" if preflight else "Start cloud audio" }}</button>
-  <button {% if preflight %}hidden{% endif %} type="button" id="eval-stop" class="small-button" disabled>Stop audio</button>
-  <p id="live-status" role="status">Disconnected · Microphone off · Camera off</p>
+{% if preflight %}
+  <p>Offline authorization check · Simulated choices only. No token or media.</p>
+  {% if lab_origin %}<p id="lab-route" hidden><a id="lab-monitor" href="{{ lab_origin }}/monitor">Open the private lab</a></p>{% endif %}
+{% endif %}
+<p id="live-status" role="status" data-state="{{ 'offline' if preflight else 'disconnected' }}">
+  {{ 'Offline check · No media or provider access' if preflight else 'Disconnected · Microphone off · Camera off' }}
+</p>
+<div class="session-access-row">
+  <button id="session-setup-open" class="session-setup-open" type="button" aria-haspopup="dialog" aria-controls="session-setup">
+    {{ 'Review offline check' if preflight else 'Start Gemini Live' }}
+  </button>
+</div>
+<dialog id="session-setup" class="session-setup" aria-labelledby="session-setup-title">
+  <div class="session-setup-heading">
+    <h2 id="session-setup-title">{{ 'Offline check' if preflight else 'Gemini Live' }}</h2>
+    <button id="session-setup-close" class="small-button" type="button">Close</button>
+  </div>
+  <fieldset id="live-test">
+    <p id="eval-terms">One attempt, up to 120 seconds including setup. {% if preflight %}This check only simulates sharing.{% else %}Google receives your microphone audio{% if with_phone %} and phone images up to once per second{% if project %}, plus your goal, mode, lesson, step and confirmed parts{% else %}, including household observations{% endif %}{% else %}. Camera off{% if allow_resume %}. One same-model reconnect is possible{% endif %}{% endif %}.{% endif %}
+      Google uses free-tier inputs and replies to improve products. People may review them. Exclude personal, student, third-party, confidential and sensitive material. Stopping cannot recall sent data.</p>
+    <label><input type="checkbox" id="eval-eligible" data-disclosure="combined" autocomplete="off" aria-describedby="eval-terms">
+      I’m 18 or older, authorized for this private professional test, and have verified audience and regional eligibility. I agree to the data use above.</label>
+    <p>{{ 'Simulate permission' if preflight else 'Allow sharing for this session' }} · Revoke permission here to end sharing.</p>
+    <button type="button" id="eval-mic" aria-pressed="false" data-media="Microphone">Microphone off</button>
+    {% if with_phone %}
+    <button type="button" id="eval-camera" aria-pressed="false" data-media="Phone images">Phone images off</button>
+    {% endif %}
+    <button type="button" id="eval-start" {% if with_phone %}data-multimodal="true" data-household="{{ 'false' if project else 'true' }}"{% endif %} data-preflight="{{ 'true' if preflight else 'false' }}" disabled>{{ 'Run offline check' if preflight else 'Start Gemini Live' }}</button>
+  </fieldset>
+</dialog>
+{% if not with_phone or preflight %}
+  <button id="eval-stop" type="button" class="small-button" {% if preflight %}hidden{% endif %} disabled>End session</button>
+{% endif %}
+<input type="hidden" id="eval-model" value="{{ 'primary' if with_phone else choice }}" data-model="{{ 'gemini-4-live' if with_phone else live_models[choice] }}">
+<details class="advanced-section">
+  <summary>Advanced diagnostics</summary>
   <small id="eval-metrics"></small>
-</fieldset>
+</details>

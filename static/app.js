@@ -136,7 +136,7 @@ async function checkService() {
     if (health.provider === "offline") {
       setServiceStatus("offline", "Offline test · AI off");
     } else if (health.provider === "gemini") {
-      setServiceStatus("offline", "Google Gemini · inference disabled");
+      setServiceStatus("offline", health.status === "manual" ? "Gemini · manual teacher photos only" : "Image inference disabled");
     } else if (health.ollama !== "online") {
       setServiceStatus("offline", "Ollama is not responding on the server");
     } else if (!health.model_available) {

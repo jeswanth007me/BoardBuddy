@@ -181,3 +181,10 @@ test("project and component checks are explicitly local only", async () => {
   assert.equal(local.requests[1].body.get("identify_part"), "1");
   assert.equal(local.requests[1].body.has("kit_project"), false);
 });
+
+test("teacher transmission requires separate opt-in on both requests", async () => {
+  const { workflow, requests } = setup();
+  await workflow.submit(new Blob(["fixture"], { type: "image/webp" }), null, true);
+  assert.equal(JSON.parse(requests[0].body).send_teacher_image, true);
+  assert.equal(requests[1].body.get("send_teacher_image"), "1");
+});

@@ -1,11 +1,25 @@
 <section class="chat-wrapper" aria-label="Teacher conversation">
-  <h2>BoardBuddy</h2>
-  <p>Gemini’s automatic captions can contain mistakes. BoardBuddy keeps them in this tab until you leave. Copying sends the visible conversation to your clipboard.</p>
+  {% if config.OFFLINE_MEDIA %}
+  <p>Offline preview · Speech stays on this device; teacher replies are off.</p>
+  {% else %}
+  {% if not private_live %}<h2>BoardBuddy</h2>{% endif %}
+  <p>Captions stay in this tab until you leave.</p>
+  {% endif %}
   <div id="chat-feed" class="chat-feed" role="log" aria-label="Live conversation" aria-live="polite" tabindex="0"></div>
-  <div>
-    <button type="button" class="small-button" id="copy-conversation" disabled>Copy conversation</button>
-    <span role="status" id="conversation-status">Waiting for speech</span>
+  <div class="teacher-bottom-controls">
+    {% if private_live and not preflight %}
+    <div class="session-controls" role="group" aria-label="Live teacher controls">
+      <button type="button" id="eval-stop" disabled>End session</button>
+      {% include "studio_audio.html" %}
+    </div>
+    {% endif %}
+    <div class="conversation-actions">
+      <button type="button" class="small-button" id="copy-conversation" disabled>Copy conversation</button>
+      <span role="status" id="conversation-status">{{ 'No captions' if config.OFFLINE_MEDIA else 'Waiting for speech' }}</span>
+    </div>
   </div>
 </section>
+{% if not config.OFFLINE_MEDIA %}
 <script src="/static/teacher-chat.js" defer></script>
 <script src="/static/live-conversation.js" defer></script>
+{% endif %}

@@ -10,9 +10,18 @@
   <link rel="stylesheet" href="{{ url_for('static', filename='styles.css') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='camera.css') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='studio.css') }}">
+  {% if private_live %}
+  <link rel="stylesheet" href="/static/phone-link.css">
+  {% if not preflight %}
+  {% for script in ('live-audio', 'live-transport', 'live-engine', 'live-frames', 'phone-qr', 'phone-link', 'studio-controls') %}
+  <script src="/static/{{ script }}.js" defer></script>
+  {% endfor %}
+  {% endif %}
+  {% else %}
   <script src="{{ url_for('static', filename='image-consent.js') }}" defer></script>
   <script src="{{ url_for('static', filename='circuit.js') }}" defer></script>
   <script src="/static/teacher-chat.js" defer></script>
+  {% if not config.OFFLINE_MEDIA %}<script src="/static/teacher-image.js" defer></script>{% endif %}
   <script src="{{ url_for('static', filename='monitor.js') }}" defer></script>
   {% if config.LIVE_MOCK %}
   <script src="{{ url_for('static', filename='live-audio.js') }}" defer></script>
@@ -24,11 +33,15 @@
   <script src="/static/live-frames.js" defer></script>
   <script src="/static/phone-qr.js" defer></script>
   <script src="/static/phone-link.js" defer></script>
+  <script src="/static/live-conversation.js" defer></script>
+  <script src="/static/speaker-check.js" defer></script>
   <script src="/static/live-multimodal.js" defer></script>
   {% else %}
   <script src="{{ url_for('static', filename='live-session.js') }}" defer></script>
   {% endif %}
   {% endif %}
+  {% endif %}
+  {% if not preflight %}<script src="/static/camera-view.js" defer></script>{% endif %}
 </head>
 <body data-image-provider="{{ 'gemini' if cloud_images else 'ollama' }}" class="studio">
   <div class="app-shell command-shell">
@@ -37,10 +50,12 @@
         <span class="brand-mark" aria-hidden="true">BB</span>
         <h1>BoardBuddy Studio</h1>
       </a>
+      {% if private_live %}Private professional evaluation{% else %}
       <div class="nav-links">
         <a class="camera-link" href="/dashboard">Dashboard</a>
         <a class="camera-link" href="/camera">Phone camera</a>
       </div>
+      {% endif %}
       <form class="logout-form" action="{{ url_for('logout') }}" method="post">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         <button class="logout-button" type="submit">Sign out</button>
@@ -48,17 +63,28 @@
     </header>
 
     <main class="command-main">
-      {% include "goal.html" %}
+      {% if private_live and preflight %}
+      {% include "multimodal_lab.html" %}
+      {% else %}
+      {% if not private_live %}{% include "goal.html" %}{% endif %}
       <div class="command-grid">
 
         <!-- ==================== LEFT PANEL: LIVE CAMERA ==================== -->
         <section class="command-panel command-panel-left" aria-label="Live phone camera feed and snapshot capture">
-          {% if config.OFFLINE_MEDIA %}
+          {% macro view_controls() %}
+          <div class="camera-view-controls" role="group" aria-label="Camera display">
+            <button type="button" class="camera-view-control" data-camera-fit="fit" aria-controls="camera-view" aria-pressed="true">Fit</button>
+            <button type="button" class="camera-view-control" data-camera-fit="fill" aria-controls="camera-view" aria-pressed="false" title="Crop edges to fill the view">Fill</button>
+            <button type="button" class="camera-view-control camera-view-control-fullscreen" id="camera-fullscreen" aria-controls="camera-view" aria-pressed="false">Fullscreen</button>
+            <span role="status"></span>
+          </div>
+          {% endmacro %}
+          {% if config.OFFLINE_MEDIA or private_live %}
           <div class="panel-top-row">
             <h2 class="panel-heading">Phone camera</h2>
-            <span class="teacher-tag">AI off</span>
+            <span class="teacher-tag">{{ 'Preview until consent' if private_live else 'AI off' }}</span>
           </div>
-          <div class="camera-view monitor-view">
+          <div class="camera-view monitor-view" id="camera-view" data-fit="fit">
             <video id="paired-video" muted autoplay playsinline hidden aria-label="Live phone camera"></video>
             <img id="paired-image" alt="Direct view from the paired phone" hidden>
             <div class="camera-placeholder" id="paired-placeholder">
@@ -66,6 +92,7 @@
               <span>Choose Connect phone, then scan the QR with your phone’s camera.</span>
             </div>
           </div>
+          {{ view_controls() }}
           <div class="phone-link">
             <button id="pair-start" class="small-button" type="button">Connect phone</button>
             <button id="pair-stop" class="small-button" type="button" disabled>Disconnect phone</button>
@@ -79,9 +106,14 @@
             <details class="advanced-section">
               <summary>Advanced diagnostics and video troubleshooting</summary>
               <small id="phone-timing"></small>
-              <label><input type="checkbox" id="pair-jpeg"> Use JPEG fallback on the next connection (1 FPS)</label>
+              {% if private_live %}<input id="pair-jpeg" type="checkbox" hidden disabled>
+              {% else %}<label><input type="checkbox" id="pair-jpeg"> Use JPEG fallback on the next connection (1 FPS)</label>{% endif %}
             </details>
+            {% if private_live %}
+            <p>Use your own phone on trusted Wi-Fi. Preview lasts up to two minutes from the camera request. Starting Live shares sampled frames with Google.</p>
+            {% else %}
             <p>Invitations expire in 2 minutes. The preview lasts up to {{ offline_minutes }} minutes from the phone’s camera request. Only connection details pass through the server. Images go directly to this tab. Select the phone separately to include frames in the offline test.</p>
+            {% endif %}
           </div>
           {% else %}
           <div class="panel-top-row">
@@ -91,7 +123,7 @@
             <span class="monitor-badge-inline" id="monitor-badge" role="status" data-state="waiting">WAITING</span>
           </div>
 
-          <div class="camera-view monitor-view">
+          <div class="camera-view monitor-view" id="camera-view" data-fit="fit">
             <img id="relay-image" alt="Latest frame from phone camera" hidden>
             <div class="camera-placeholder" id="monitor-placeholder">
               <svg aria-hidden="true" width="40" height="48" viewBox="0 0 40 48" fill="none" stroke="currentColor" stroke-width="2">
@@ -103,6 +135,7 @@
             </div>
           </div>
 
+          {{ view_controls() }}
           <div class="connect-controls">
             <a href="/camera" class="connect-phone-btn" type="button">Connect phone</a>
           </div>
@@ -138,7 +171,7 @@
               </label>
               <span class="auto-scan-badge" id="auto-scan-badge">{{ 'Manual review only' if cloud_images else 'Auto-scan ready' }}</span>
             </div>
-            {% if cloud_images %}<small>Consent preview only. Image analysis is disabled.</small>{% endif %}
+            {% if cloud_images %}<small>Camera reviews test consent only. No camera frames go to Google.</small>{% endif %}
             <div class="manual-scan-row">
               <button class="secondary-button" id="monitor-analyze-btn" type="button" disabled title="Select the displayed frame">
                 {{ 'Review frame' if cloud_images else 'Scan now' }}
@@ -156,6 +189,7 @@
             {% include "image_privacy.html" %}
           </details>
           {% endif %}
+          {% if not private_live %}
           <details id="studio-components">
             <summary>Components <span id="quick-inv-count" class="quick-inv-count">(loading…)</span></summary>
             <div id="quick-inv-pills" class="quick-inv-pills">
@@ -164,27 +198,62 @@
             <a href="/dashboard#suggestions-title">Review inventory</a>
           </details>
           <a href="/dashboard#components">{{ "Add parts manually" if config.OFFLINE_MEDIA else "Upload a photo or add parts manually" }}</a>
+          {% endif %}
         </section>
 
         <section class="command-panel command-panel-right" aria-label="Teacher conversation">
-          <div class="panel-top-row">
-            <h2 class="panel-heading">BoardBuddy</h2>
-            <span class="teacher-tag">Your electronics teacher</span>
+          <div class="teacher-header">
+            <div class="teacher-identity">
+              <svg class="teacher-mascot" aria-hidden="true" viewBox="0 0 48 48">
+                <path d="M24 5v5" stroke="currentColor" stroke-width="3" stroke-linecap="round"/>
+                <circle cx="24" cy="4" r="3" fill="#D5F3E5" stroke="currentColor" stroke-width="2"/>
+                <rect x="7" y="12" width="34" height="28" rx="10" fill="#E8DFFF" stroke="currentColor" stroke-width="2.5"/>
+                <path d="M16 23h.1M32 23h.1" stroke="currentColor" stroke-width="4" stroke-linecap="round"/>
+                <path d="M18 31c1.7 2 3.7 3 6 3s4.3-1 6-3" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/>
+                <path d="M3 22v8M45 22v8" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/>
+              </svg>
+              <div>
+                <h2 class="panel-heading">BoardBuddy</h2>
+                <p class="teacher-role">Electronics teacher</p>
+              </div>
+            </div>
+            {% if config.OFFLINE_MEDIA %}
+            <p class="teacher-status" data-state="offline" role="status">Offline · AI off</p>
+            {% elif config.LIVE_MOCK %}
+            <p class="teacher-status" data-state="offline" role="status">Local test · AI off</p>
+            {% elif not private_live %}
+            <p class="teacher-status" data-state="ready" role="status">{{ "AI off" if not chat_enabled else "Private Gemini chat" if config.HOSTED else "Text chat ready · Voice is off" }}</p>
+            {% endif %}
           </div>
+          {% if private_live %}
+          {% include "multimodal_lab.html" %}
+          {% include "live_conversation.html" %}
+          {% else %}
           {% if config.OFFLINE_MEDIA %}
-          {% include "live_multimodal.html" %}
+          <div class="local-row" role="group" aria-label="Offline speaker check">
+            <button type="button" id="speaker-check" class="small-button">Test speaker</button>
+            <button type="button" id="speaker-reference" class="small-button">Compare at 24 kHz</button>
+            <small id="speaker-result" role="status">Three short beeps · Uses the active test when running · AI off</small>
+          </div>
+          <details class="developer-diagnostics">
+            <summary>Developer diagnostics</summary>
+            {% include "live_multimodal.html" %}
+          </details>
           {% elif config.LIVE_MOCK %}
-          <fieldset id="live-test">
-            <legend>Local voice test · Gemini Live off</legend>
-            <p>Up to two minutes. This browser discards audio. Optional camera testing counts frame updates without reading images.
-              No AI replies or cloud sharing. The phone relay runs separately.</p>
-            <label><input type="checkbox" id="live-mic" autocomplete="off"> Allow my microphone for this test</label>
-            <label><input type="checkbox" id="live-camera" autocomplete="off"> Count phone camera updates locally</label>
-            <button type="button" id="live-start" class="small-button" disabled>Start test</button>
-            <button type="button" id="live-stop" class="small-button" disabled>Stop test</button>
-            <p id="live-status" role="status">Disconnected · Microphone off · Camera off</p>
-            <output id="live-count" aria-live="off"></output>
-          </fieldset>
+          <details class="developer-diagnostics">
+            <summary>Developer diagnostics</summary>
+            <fieldset id="live-test">
+              <legend>Local voice test · Gemini Live off</legend>
+              <p>Up to two minutes. This browser discards audio. Optional camera testing counts frame updates without reading images.
+                No AI replies or cloud sharing. The phone relay runs separately.</p>
+              <label><input type="checkbox" id="live-mic" autocomplete="off"> Allow my microphone for this test</label>
+              <label><input type="checkbox" id="live-camera" autocomplete="off"> Count phone camera updates locally</label>
+              <button type="button" id="live-start" class="small-button" disabled>Start test</button>
+              <button type="button" id="live-stop" class="small-button" disabled>Stop test</button>
+              <p id="live-status" role="status" data-state="disconnected">Disconnected · Microphone off · Camera off</p>
+              <details class="advanced-section"><summary>Advanced diagnostics</summary><output id="live-count" aria-live="off"></output></details>
+            </fieldset>
+          </details>
           {% endif %}
           <div class="assistant-context-box" id="accepted-plan" hidden>
             <div class="context-top-line">
@@ -212,11 +281,14 @@
                   <span id="step-safety-text">Disconnect power before wiring or moving components.</span>
                 </div>
               </div>
-            </div>
 
+            </div>
           </div>
           <!-- Persistent Chat Interface -->
-          <div class="chat-wrapper" {% if config.OFFLINE_MEDIA %}hidden{% endif %}>
+          {% if config.OFFLINE_MEDIA %}
+          {% include "live_conversation.html" %}
+          {% else %}
+          <div class="chat-wrapper">
             <div class="chat-feed" id="chat-feed" aria-label="Conversation" tabindex="0" role="log" aria-live="polite">
               <div class="teacher-intro">
                 <div class="teacher-greeting">
@@ -226,8 +298,7 @@
               </div>
             </div>
 
-            {% if not config.OFFLINE_MEDIA %}{% include "studio_audio.html" %}{% endif %}
-
+            <div class="teacher-bottom-controls">
             <!-- Quick Question Chips -->
             <div id="experiment-prompts" hidden class="quick-prompts-row" aria-label="Suggested questions">
               <span class="quick-prompt-title">Quick ask:</span>
@@ -237,24 +308,34 @@
               <button type="button" class="prompt-chip" data-prompt="What common wiring mistakes or troubleshooting steps should I check if this circuit doesn't work?">Troubleshooting help</button>
             </div>
 
+            <input hidden id="teacher-file" type="file" accept="image/jpeg,image/png,image/webp">
+            <div id="teacher-photo" hidden>
+              <img width="56" height="56" alt="Selected image">
+              <button type="button" class="small-button" id="teacher-analyze" data-send="{{ 'yes' if teacher_vision else 'no' }}">Analyze · {{ 'Gemini' if cloud_images else 'Ollama' }}</button>
+              <button type="button" class="small-button" id="teacher-remove">Remove</button>
+            </div>
+            <small id="teacher-image-status" role="status" hidden></small>
             <!-- Input Bar -->
             <form id="chat-form" class="chat-input-bar">
+              <button type="button" class="small-button" id="teacher-attach" aria-label="Attach image" title="Attach JPEG, PNG or WebP up to 8 MiB">📎</button>
               <input
                 type="text"
                 aria-label="Ask BoardBuddy"
-                id="chat-input"
+                id="chat-input" {% if not chat_enabled %}disabled{% endif %}
                 class="chat-text-input"
-                placeholder="Tell me your idea or ask about a component…"
+                placeholder="{{ 'Tell me your idea or ask about a component…' if chat_enabled else 'Chat is disabled on this host' }}"
                 autocomplete="off"
                 maxlength="1000"
                 required
               >
-              <button type="submit" id="chat-send-btn" class="primary-button chat-send-btn">
+              <button type="submit" id="chat-send-btn" {% if not chat_enabled %}disabled{% endif %} class="primary-button chat-send-btn">
                 <span>Send</span>
               </button>
             </form>
+            {% include "studio_audio.html" %}
+            </div>
           </div>
-          <a href="/dashboard#project-recommendations">Choose or change your experiment</a>
+          {% endif %}
           <div id="studio-tools" hidden>
             <details id="studio-progress">
               <summary>Progress</summary>
@@ -313,11 +394,13 @@
           <details id="studio-resources">
             <summary>Resources</summary>
             <p>Before wiring, find the exact model and revision printed on each part. Compare its pin labels and voltage limits with the manufacturer’s datasheet.</p>
-            <a href="/dashboard#project-recommendations">Reviewed experiment library</a>
+            <a href="/dashboard#project-recommendations">Choose or change from the reviewed experiment library</a>
           </details>
+          {% endif %}
         </section>
 
       </div>
+      {% endif %}
     </main>
 
     <footer class="footer-note command-footer">
@@ -325,6 +408,7 @@
       <p><strong>BoardBuddy does not electrically verify physical circuits.</strong> Always review wiring and pinouts against official datasheets before applying power. Never use mains voltage.</p>
     </footer>
   </div>
-  {% include "image_consent.html" %}
+  {% if private_live %}<script src="/static/live-evaluation.js" defer></script>
+  {% else %}{% include "image_consent.html" %}{% endif %}
 </body>
 </html>

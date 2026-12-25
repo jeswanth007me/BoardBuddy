@@ -12,43 +12,56 @@
   <script src="/static/live-frames.js" defer></script>
   <script src="/static/phone-link.js" defer></script>
 </head>
-<body>
-  <div class="app-shell">
-    <header class="topbar">
-      <span class="brand">BoardBuddy</span>
+<body class="paired-phone-page">
+  <div class="app-shell phone-app-shell">
+    <header class="topbar phone-header">
+      <a class="brand" href="/" aria-label="BoardBuddy home"><span class="brand-mark" aria-hidden="true">BB</span>BoardBuddy</a>
       <form class="logout-form" action="/logout" method="post">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         <button class="logout-button" type="submit">Sign out</button>
       </form>
     </header>
-    <main class="camera-main">
-      <div class="camera-intro">
-        <p class="eyebrow">Offline test · AI off · Phone microphone off</p>
-        <h1>Phone camera</h1>
+    <main class="paired-phone">
+      <div class="phone-heading">
+        <div>
+          <p class="eyebrow">OFFLINE TEST · AI OFF</p>
+          <h1>Share your rear camera</h1>
+        </div>
+        <span id="phone-state" role="status">Camera off</span>
       </div>
-      <section class="camera-workspace">
-        <div class="camera-view">
-          <video id="phone-video" muted playsinline hidden aria-label="Local camera preview"></video>
-          <div class="camera-placeholder" id="paired-placeholder"><p>Camera off</p></div>
+      <p id="phone-invite" class="phone-invite" data-pending="{{ 1 if pending else 0 }}" role="status" hidden></p>
+      <details id="pair-manual" {% if pending %}hidden{% endif %}>
+        <summary>Enter a code manually</summary>
+        <label>Code from Studio
+          <input id="phone-code" maxlength="12" autocomplete="off" autocapitalize="none" spellcheck="false">
+        </label>
+      </details>
+      <div class="paired-camera-view">
+        <video id="phone-video" muted playsinline hidden aria-label="Rear camera preview"></video>
+        <div class="camera-placeholder" id="paired-placeholder">
+          <span class="camera-placeholder-mark" aria-hidden="true">◉</span>
+          <p>Rear camera preview</p>
+          <span>Your camera stays on this phone until you choose to share.</span>
         </div>
-        <div class="phone-link">
-          <button class="primary-button" id="phone-toggle" type="button" {% if pending %}disabled{% endif %}>Start rear camera</button>
-          <p id="phone-state" role="status">Preview stays on this phone until you choose to share.</p>
-          <p id="phone-invite" data-pending="{{ 1 if pending else 0 }}" role="status" hidden></p>
-          <details id="pair-manual" {% if pending %}hidden{% else %}open{% endif %}>
-          <summary>Enter a code manually</summary>
-          <label>Code from Studio
-            <input id="phone-code" maxlength="12" autocomplete="off" autocapitalize="none" spellcheck="false">
-          </label>
-          </details>
-          <small id="phone-timing"></small>
-          <p>Camera turns off after {{ offline_minutes }} minutes from preview start. Use the same trusted Wi-Fi. The server handles pairing only. Sharing sends video directly to Studio. JPEG fallback sends up to one image per second. The phone microphone stays off. No AI receives media.</p>
-          <button id="pair-start" class="small-button" type="button" disabled>Share with laptop</button>
-          <button id="pair-stop" class="small-button" type="button" disabled>Stop sharing</button>
-          <p id="pair-status" role="status">Not sharing</p>
-        </div>
-      </section>
-      <footer class="camera-footer">Disconnect power before wiring. A camera image cannot verify electrical safety.</footer>
+      </div>
+      <div class="phone-status-row">
+        <span class="phone-status-dot" aria-hidden="true"></span>
+        <p id="pair-status" role="status">Not sharing</p>
+      </div>
+      <div class="phone-actions">
+        <button class="primary-button" id="phone-toggle" type="button" {% if pending %}disabled{% endif %}>Start rear camera</button>
+        <button id="pair-start" class="primary-button" type="button" hidden disabled>Share with laptop</button>
+        <button id="pair-stop" class="primary-button" type="button" hidden disabled>Stop sharing</button>
+      </div>
+      <details class="phone-privacy">
+        <summary>About this offline test</summary>
+        <p>Use the same trusted Wi-Fi. The server handles pairing only; sharing sends video directly to Studio. JPEG fallback sends up to one image per second. The phone microphone stays off. No AI receives media. Camera access ends after {{ offline_minutes }} minutes from preview start.</p>
+        <p>Disconnect power before wiring. A camera image cannot verify electrical safety.</p>
+      </details>
+      <details class="phone-advanced">
+        <summary>Advanced diagnostics</summary>
+        <small id="phone-timing" class="phone-timing"></small>
+      </details>
     </main>
   </div>
 </body>

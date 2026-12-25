@@ -51,6 +51,32 @@ class CloudPrivacyTests(unittest.TestCase):
                 "mode": "manual", "consent_token": token, **fields}
         return (client or self.client).post("/api/analyze", base_url=BASE, headers=headers, data=data)
 
+    def test_teacher_vision_needs_server_and_exact_send_consent(self):
+        selection = dict(SELECTION, send_teacher_image=True)
+        def issue_send():
+            return self.client.post(ISSUE, base_url=BASE, headers=HEADERS, json=selection)
+
+        with patch.object(app, "GeminiProvider") as provider, patch.dict(app.app.config, IMAGE_PROVIDER="gemini"):
+            self.assertEqual(issue_send().status_code, 400)
+            app.app.config["TEACHER_VISION"] = True
+            self.assertEqual(self.analyze(self.issue(), send_teacher_image="1").status_code, 403)
+            token = issue_send().json["consent_token"]
+            self.assertEqual(self.analyze(token, image=IMAGE + b"x", send_teacher_image="1").status_code, 403)
+            provider.assert_not_called()
+            vision = provider.return_value
+            vision.model = "fixture"
+            vision.analyze_image.return_value = (
+                '{"components":[{"name":"LED","evidence":"two leads","uncertainty":"rating unknown"}]}')
+            token = issue_send().json["consent_token"]
+            result = self.analyze(token, send_teacher_image="1")
+            self.assertEqual(result.status_code, 200)
+            self.assertEqual(result.json["components"][0]["evidence"], "two leads")
+            self.assertFalse(result.json["components"][0]["confirmed"])
+            self.assertEqual(result.json["model"], "fixture")
+            self.assertEqual(self.analyze(token, send_teacher_image="1").status_code, 403)
+            vision.analyze_image.assert_called_once()
+            self.assertEqual(vision.analyze_image.call_args.args[:2], (IMAGE, "image/jpeg"))
+
     def test_both_endpoints_require_authentication(self):
         anon = app.app.test_client()
         self.assertEqual(anon.post(ISSUE, base_url=BASE, json=SELECTION).status_code, 401)

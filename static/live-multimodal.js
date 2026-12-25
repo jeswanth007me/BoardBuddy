@@ -10,6 +10,9 @@
   let laptop = null, current = null;
   mic.checked = frames.checked = false;
 
+  const status = document.querySelector("#live-status");
+  const conversation = typeof LiveConversation === "function" ? new LiveConversation() : null;
+  const stopCheck = typeof bindSpeakerCheck === "function" ? bindSpeakerCheck(() => current) : () => {};
   const refreshAudio = bindStudioAudio({ mic, start, stop, current: () => current, tone });
 
   async function control(action, fields, retry = true) {
@@ -132,6 +135,7 @@
   }
 
   function finish(message = "Microphone off") {
+    stopCheck();
     revoke();
     closeLaptop();
     const run = current;
@@ -145,6 +149,8 @@
     }
     mic.checked = false;
     start.disabled = stop.disabled = frames.disabled = tone.disabled = cut.disabled = true;
+    status.setAttribute("data-state", "disconnected");
+    conversation?.finish();
     voice.textContent = message;
     count.textContent = "";
     refreshAudio();
@@ -185,9 +191,19 @@
 
   start.addEventListener("click", async () => {
     if (current || document.hidden || !mic.checked) return;
+    stopCheck();
     const run = current = { audio: new LiveAudio({ maxQueueMs: 1500 }), chunks: 0, frames: 0, ticks: 0 };
+    run.updateStatus = () => { if (run.muted || run.audio.blocked) stopCheck(); };
+    run.audio.onOutputChange = () => {
+      if (current !== run) return;
+      run.updateStatus();
+      refreshAudio();
+    };
     const fail = () => { if (current === run) finish("Check session and permissions · Microphone off"); };
     run.engine = new LiveEngine({
+      onTranscript(event) {
+        if (current === run && run.ready && inSync(run)) conversation?.receive(event);
+      },
       onFrame() { if (current === run && run.selected && selectedElement(run)) run.frames++; },
       onAudio(bytes) { if (current === run && run.ready && !run.muted) run.audio.play(bytes); },
       onInterrupt() { run.audio.interrupt(); },
@@ -196,6 +212,7 @@
     start.disabled = true;
     stop.disabled = false;
     refreshAudio();
+    status.setAttribute("data-state", "connecting");
     voice.textContent = "Connecting locally · Microphone pending";
     run.expiry = setTimeout(() => { if (current === run) finish("Test expired · Microphone off"); }, duration);
     try {
@@ -238,19 +255,21 @@
       run.ready = true;
       refreshAudio();
       cut.disabled = frames.disabled = false;
+      status.setAttribute("data-state", "listening");
       voice.textContent = "Microphone on · Local test";
     } catch { fail(); }
   });
 
   tone.addEventListener("click", () => {
     if (!current?.ready || current.muted) return;
+    stopCheck();
     const bytes = new Uint8Array(48000);
     const pcm = new DataView(bytes.buffer);
     for (let i = 0; i < 24000; i++) pcm.setInt16(i * 2, Math.round(1200 * Math.sin(2 * Math.PI * 330 * i / 24000)), true);
     current.audio.interrupt();
     current.audio.play(bytes);
   });
-  cut.addEventListener("click", () => current?.audio.interrupt());
+  cut.addEventListener("click", () => { stopCheck(); current?.audio.interrupt(); });
   mic.addEventListener("change", () => {
     if (!mic.checked) finish();
     start.disabled = !mic.checked || !!current;

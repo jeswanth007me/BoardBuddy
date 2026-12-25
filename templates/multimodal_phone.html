@@ -9,21 +9,49 @@
   <link rel="stylesheet" href="/static/phone-link.css">
   <script src="/static/phone-link.js" defer></script>
 </head>
-<body>
-<main class="app-shell">
-  <h1>Private evaluation camera</h1>
-  <p>Only the authorized adult evaluator may use this phone. Keep people and sensitive material out of view. The phone microphone stays off.</p>
-  <video id="phone-video" width="300" muted playsinline hidden></video>
-  <p id="paired-placeholder">Camera off</p>
-  <p id="phone-invite" data-pending="1" hidden></p>
-  <details id="pair-manual" hidden><summary>Pairing</summary><input id="phone-code" readonly></details>
-  <button id="phone-toggle" disabled>Start rear camera</button>
-  <p id="phone-state">Local preview until you share.</p>
-  <p>Share sends video to your laptop. With separate laptop consent the laptop sends Google up to one image per second. Google uses free-tier content for improvement and people may review it. Stop here to withdraw. Camera limit is two minutes including preview.</p>
-  <button id="pair-start" disabled>Share with laptop</button>
-  <button id="pair-stop" disabled>Stop sharing</button>
-  <p id="pair-status" role="status"></p><small id="phone-timing"></small>
-  <form class="logout-form" action="/logout" method="post"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button>Sign out</button></form>
+<body class="paired-phone-page">
+<main class="app-shell phone-app-shell">
+  <header class="phone-header">
+    <a class="brand" href="/" aria-label="BoardBuddy home"><span class="brand-mark" aria-hidden="true">BB</span>BoardBuddy</a>
+    <form class="logout-form" action="/logout" method="post"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="logout-button">Sign out</button></form>
+  </header>
+  <section class="paired-phone" aria-labelledby="phone-title">
+    <div class="phone-heading">
+      <div>
+        <p class="eyebrow">PAIRED CAMERA</p>
+        <h1 id="phone-title">Share your rear camera</h1>
+      </div>
+      <span id="phone-state" role="status">Waiting for authorized pairing</span>
+    </div>
+    <p id="phone-invite" class="phone-invite" data-pending="1" role="status" hidden></p>
+    <details id="pair-manual" hidden><summary>Pairing</summary><input id="phone-code" readonly></details>
+    <div class="paired-camera-view">
+      <video id="phone-video" muted playsinline hidden aria-label="Rear camera preview"></video>
+      <div class="camera-placeholder" id="paired-placeholder">
+        <span class="camera-placeholder-mark" aria-hidden="true">◉</span>
+        <p>Rear camera preview</p>
+        <span>Your camera stays off until you start it.</span>
+      </div>
+    </div>
+    <div class="phone-status-row">
+      <span class="phone-status-dot" aria-hidden="true"></span>
+      <p id="pair-status" role="status">Not sharing</p>
+    </div>
+    <div class="phone-actions">
+      <button id="phone-toggle" class="primary-button" type="button" disabled>Start rear camera</button>
+      <button id="pair-start" class="primary-button" type="button" hidden disabled>Share with laptop</button>
+      <button id="pair-stop" class="primary-button" type="button" hidden disabled>Stop sharing</button>
+    </div>
+    <details class="phone-privacy">
+      <summary>Before sharing</summary>
+      <p>Only the authorized adult evaluator may use this phone. Keep people and sensitive material out of view. The phone microphone stays off.</p>
+      <p>Sharing sends video directly to your laptop. With separate laptop consent, sampled phone images may be sent to Google up to once per second. Google may use free-tier content to improve products and people may review it. Stop sharing to withdraw; anything already sent cannot be recalled. Camera access ends after two minutes, including preview.</p>
+    </details>
+    <details class="phone-advanced">
+      <summary>Advanced diagnostics</summary>
+      <small id="phone-timing" class="phone-timing"></small>
+    </details>
+  </section>
 </main>
 </body>
 </html>

@@ -166,3 +166,16 @@ test("Relay-style audio fields preserve PCM validation and interruption suppress
   assert.deepEqual(events, [pcm, "interrupt"]);
   engine.stop();
 });
+
+test("equivalent PCM headers play while unsupported rates are counted and skipped", async () => {
+  const { engine, events, transport } = fixture();
+  engine.onUnsupportedAudio = () => events.push("unsupported");
+  const ready = engine.start("mock");
+  transport.receive({ setupComplete: {} });
+  await ready;
+  const parts = ["Audio/PCM; rate = 24000", "audio/pcm;rate=16000", "audio/mpeg"]
+    .map(mimeType => ({ inlineData: { mimeType, data: "AQI=" } }));
+  transport.receive({ serverContent: { modelTurn: { parts } } });
+  assert.deepEqual(events, [pcm, "unsupported", "unsupported"]);
+  engine.stop();
+});

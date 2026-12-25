@@ -81,17 +81,22 @@ class BoardBuddyApiTests(unittest.TestCase):
         self.assertIn(b'id="fallback-image"', response.data)
         self.assertIn(b'name="csrf-token"', response.data)
 
-    def test_all_protected_routes_deny_anonymous_visitors(self):
+    def test_public_landing_and_protected_routes(self):
         home = self.get("/")
         camera = self.get("/camera")
         health = self.get("/api/health")
+        live = self.get("/monitor")
         analysis = self.post("/api/analyze", data={
             "image": (io.BytesIO(PNG_BYTES), "bench.png"),
         }, content_type="multipart/form-data")
-        self.assertEqual(home.status_code, 302)
-        self.assertIn("/login", home.location)
+        self.assertEqual(home.status_code, 200)
+        self.assertIn(b"Learn from the parts on your bench.", home.data)
+        self.assertIn(b'href="/login"', home.data)
+        self.assertNotIn(b'id="image-input"', home.data)
         self.assertEqual(camera.status_code, 302)
         self.assertIn("/login", camera.location)
+        self.assertEqual(live.status_code, 302)
+        self.assertIn("/login", live.location)
         self.assertEqual(health.status_code, 401)
         self.assertEqual(analysis.status_code, 401)
 
