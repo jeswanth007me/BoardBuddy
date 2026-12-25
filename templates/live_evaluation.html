@@ -16,7 +16,7 @@
     <button id="session-setup-close" class="small-button" type="button">Close</button>
   </div>
   <fieldset id="live-test">
-    <p id="eval-terms">One attempt, up to 120 seconds including setup. {% if preflight %}This check only simulates sharing.{% else %}Google receives your microphone audio{% if with_phone %} and phone images up to once per second{% if project %}, plus your goal, mode, lesson, step and confirmed parts{% else %}, including household observations{% endif %}{% else %}. Camera off{% if allow_resume %}. One same-model reconnect is possible{% endif %}{% endif %}.{% endif %}
+    <p id="eval-terms">One attempt, up to 120 seconds including setup. {% if preflight %}This check only simulates sharing.{% else %}Google receives your microphone audio{% if with_phone %} and phone images up to once per second{% if project %}, plus your selected mode and guided-build details when applicable{% else %}, including household observations{% endif %}{% else %}. Camera off{% if allow_resume %}. One same-model reconnect is possible{% endif %}{% endif %}.{% endif %}
       Google uses free-tier inputs and replies to improve products. People may review them. Exclude personal, student, third-party, confidential and sensitive material. Stopping cannot recall sent data.</p>
     <label><input type="checkbox" id="eval-eligible" data-disclosure="combined" autocomplete="off" aria-describedby="eval-terms">
       I’m 18 or older, authorized for this private professional test, and have verified audience and regional eligibility. I agree to the data use above.</label>

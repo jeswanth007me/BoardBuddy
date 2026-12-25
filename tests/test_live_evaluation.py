@@ -61,7 +61,14 @@ class EvaluationTests(unittest.TestCase):
         app.app.config["LIVE_MULTIMODAL"] = True
         os.environ.update(BOARDBUDDY_LIVE_NO_RESUME="1", BOARDBUDDY_LIVE_VIDEO_APPROVED="one-private-av-session")
         self.enterContext(patch.object(app, "PHONE_LINKS", app.PhoneLinks()))
-        return dict(START, camera=True, accepted=True, disclosure=True, parts=["led"])
+        return dict(START, camera=True, accepted=True, disclosure=True, parts=["led"],
+                    studio={"project": "led-blinker", "step": 1, "mode": "discover", "goal": ""})
+
+    def discover(self):
+        data = self.multimodal()
+        data.update(accepted=False, parts=[],
+                    studio={"project": None, "step": None, "mode": "discover", "goal": ""})
+        return data
 
     def test_private_studio_mounts_one_camera_and_teacher_without_student_apis(self):
         self.multimodal()
@@ -147,6 +154,43 @@ class EvaluationTests(unittest.TestCase):
         self.assertEqual(self.client.get("/camera?invite=" + "1"*32, base_url=BASE).status_code, 403)
         self.assertTrue(self.request(data).json["preflight"])
         self.assertFalse(app.EVALUATION.used)
+        self.post.assert_not_called()
+
+    def test_discover_preflight_accepts_empty_context_without_provider_or_media(self):
+        data = self.discover()
+        self.preflight()
+        os.environ.pop("BOARDBUDDY_LIVE_VIDEO_APPROVED")
+        page = self.client.get("/monitor", base_url=BASE)
+        self.assertIn('data-multimodal="true"', page.text)
+        self.assertTrue(self.request(data).json["preflight"])
+        self.assertFalse(app.EVALUATION.used)
+        self.post.assert_not_called()
+
+    def test_discover_live_grant_has_no_project_or_inventory_and_keeps_safety_prompt(self):
+        data = self.discover()
+        with patch.object(app.PHONE_LINKS, "streaming", return_value=True):
+            response = self.request(data)
+        self.assertEqual(response.status_code, 200, response.json.get("error"))
+        prompt = response.json["setup"]["systemInstruction"]["parts"][0]["text"]
+        self.assertIn('"project": null', prompt)
+        self.assertIn('"confirmed": []', prompt)
+        self.assertIn('"mode": "discover"', prompt)
+        self.assertIn("Never give assembly instructions without an accepted project and confirmed equipment.", prompt)
+        self.assertNotIn('"step":', prompt)
+        self.post.assert_called_once()
+
+    def test_unbound_context_is_limited_to_discover_and_empty_selection(self):
+        data = self.discover()
+        invalid = (
+            dict(data, studio=dict(data["studio"], mode="idea")),
+            dict(data, studio=dict(data["studio"], step=1)),
+            dict(data, accepted=True),
+            dict(data, parts=["led"]),
+            {key: value for key, value in data.items() if key != "studio"},
+        )
+        for request_data in invalid:
+            with self.subTest(data=request_data):
+                self.assertEqual(self.request(request_data).status_code, 400)
         self.post.assert_not_called()
 
     def test_video_requires_distinct_authorization_consent_and_pairing(self):

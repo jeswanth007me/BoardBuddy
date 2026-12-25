@@ -10,7 +10,7 @@ function studio(options = {}) {
   const controls = {};
   const get = id => controls[id] ||= el();
   const model = get("#eval-model");
-  if (options.preflight) get("#eval-start").dataset = { preflight: "true" };
+  if (options.preflight) get("#eval-start").dataset.preflight = "true";
   model.value = options.choice || "primary";
   model.selectedOptions = [{ dataset: { model: "primary-model" } }];
   const mic = get("#eval-mic"), eligible = get("#eval-eligible");
@@ -22,6 +22,7 @@ function studio(options = {}) {
   }
   const part = get("part");
   part.value = "led";
+  const panel = { dataset: { lesson: "led-blinker" } };
   if (options.video || options.audioLab) {
     const setup = get("#session-setup");
     setup.open = false;
@@ -30,14 +31,22 @@ function studio(options = {}) {
     get("#session-consent-status").hidden = true;
   }
   if (options.video) {
-    get("#eval-start").dataset = { multimodal: "true", household: String(!!options.household) };
+    get("#lesson-choice").open = false;
+    Object.assign(get("#eval-start").dataset, {
+      multimodal: "true", household: String(!!options.household),
+    });
     model.selectedOptions[0].dataset.model = "gemini-4-live";
     const source = { readyState: 2, dataset: { frameId: "1" },
       srcObject: { getVideoTracks: () => [{ readyState: "live" }] } };
     window.boardBuddyPhoneSource = () => source;
     window.dispatchEvent = event => { window.ended = event.type; };
+    if (!options.household) {
+      get("#eval-project").value = "";
+      get("#eval-mode").value = "discover";
+      get("#eval-goal").value = "";
+      part.dataset = { project: panel.dataset.lesson };
+    }
   }
-  const panel = { dataset: { lesson: "led-blinker" } };
   if (options.studio) {
     part.dataset = { project: panel.dataset.lesson };
     get("#eval-project").value = panel.dataset.lesson;
@@ -199,6 +208,54 @@ test("offline preflight uses the Start contract and never starts media or a tran
   }
 });
 
+test("Discover can start the real Studio session without selecting a project or plan", async () => {
+  const s = studio({ video: true, now: 0 });
+  s.get("#session-setup-open").click();
+  assert.equal(s.get("#lesson-choice").open, false);
+  assert.equal(s.get("#session-setup").open, true);
+  for (const id of ["#eval-mic", "#eval-eligible", "#eval-camera", "#eval-disclosure"]) {
+    s.get(id).checked = true;
+  }
+  await s.get("#eval-start").click();
+  assert.deepEqual(s.calls[0].studio, { project: null, step: null, mode: "discover", goal: "" });
+  assert.equal(s.calls[0].accepted, false);
+  assert.deepEqual(s.calls[0].parts, []);
+  assert.equal(s.engine.name, "gemini-4-live");
+  assert.equal(s.engine.settings.video, true);
+  s.get("#eval-stop").click();
+});
+
+test("Discover preflight needs consent choices but not a project or accepted plan", async () => {
+  const s = studio({ video: true, preflight: true, status: 200,
+    reply: { preflight: true, model: "gemini-4-live" } });
+  s.get("#session-setup-open").click();
+  assert.equal(s.get("#lesson-choice").open, false);
+  assert.equal(s.get("#session-setup").open, true);
+  s.get("#eval-mic").checked = true;
+  s.get("#eval-eligible").checked = true;
+  s.get("#eval-camera").checked = true;
+  s.get("#eval-disclosure").checked = true;
+  await s.get("#eval-start").click();
+  assert.equal(s.calls.length, 1);
+  assert.deepEqual(s.calls[0].studio, { project: null, step: null, mode: "discover", goal: "" });
+  assert.equal(s.calls[0].accepted, false);
+  assert.deepEqual(s.calls[0].parts, []);
+  assert.match(s.get("#live-status").textContent, /Offline check passed · No token or media/);
+  assert.equal(s.engine.name, undefined);
+  assert.equal(s.audio.send, undefined);
+});
+
+test("Other learning modes still require a guided project before opening session consent", async () => {
+  const s = studio({ video: true, preflight: true, status: 200,
+    reply: { preflight: true, model: "gemini-4-live" } });
+  s.get("#eval-mode").value = "idea";
+  s.get("#session-setup-open").click();
+  assert.equal(s.get("#lesson-choice").open, true);
+  assert.equal(s.get("#session-setup").open, false);
+  await s.get("#eval-start").click();
+  assert.equal(s.calls.length, 0);
+});
+
 test("offline route guidance sends a fixed label without the browser address", async () => {
   const s = studio({ preflight: true, page: "http://127.0.0.1:5081/monitor?private",
     status: 403, reply: { error: "origin" } });
@@ -279,7 +336,7 @@ test("unsent microphone activity cannot start a barge-in timer", async () => {
 
 test("private video needs every choice and cuts both media on revoke, expiry, stop or phone loss", async () => {
   for (const reason of ["camera", "mic", "expiry", "stop", "phone"]) {
-    const s = studio({ video: true, now: 0 });
+    const s = studio({ video: true, studio: true, now: 0 });
     await s.start();
     assert.equal(s.calls.length, 0);
     for (const id of ["part", "#eval-disclosure", "#eval-accepted", "#eval-camera"]) s.get(id).checked = true;

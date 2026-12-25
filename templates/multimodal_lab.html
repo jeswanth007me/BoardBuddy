@@ -1,6 +1,6 @@
 {% if project %}
   <details id="lesson-choice">
-    <summary>Choose your experiment and confirm parts</summary>
+    <summary>Explore or choose a guided experiment</summary>
     <label>Learning mode
       <select id="eval-mode" autocomplete="off">
         <option value="discover">Discover</option><option value="idea">Own idea</option><option value="cookbook">Cookbook</option>
@@ -9,7 +9,7 @@
     <label>Goal or cookbook title (exclude personal information)
       <input id="eval-goal" maxlength="200" autocomplete="off">
     </label>
-    <label>Experiment
+    <label>Experiment (optional in Discover)
       <select id="eval-project" autocomplete="off">
         <option value="">Choose an experiment</option>
         {% for key, item in projects.items() %}
@@ -17,6 +17,7 @@
         {% endfor %}
       </select>
     </label>
+    <p>Leave the experiment unselected to explore. For a guided build, choose an experiment, confirm parts you have and accept its plan.</p>
     {% for key, item in projects.items() %}
     <div data-lesson="{{ key }}" hidden>
       <p>{{ item.summary }} Confirm only parts you have.</p>

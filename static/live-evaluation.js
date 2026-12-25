@@ -18,7 +18,7 @@
   const openSetup = () => {
     if (project && !lessonReady()) {
       lesson.open = true;
-      status.textContent = "Choose an experiment, confirm your parts and accept the plan first.";
+      status.textContent = "Choose an experiment, confirm your parts and accept the plan before a guided build.";
       if (!project.value) project.focus();
       else if (!accepted.disabled) accepted.focus();
       else lessonParts()[0]?.focus();
@@ -46,11 +46,10 @@
   if (video) {
     choices.push(camera);
     if (disclosure !== eligible) choices.push(disclosure);
-    if (!household) choices.push(accepted);
   }
   const enabled = input => input.dataset.media ? input.getAttribute("aria-pressed") === "true" : input.checked;
-  const lessonReady = () => !project || (project.value !== "" && accepted.checked &&
-    lessonParts().some(input => input.checked));
+  const lessonReady = () => !project || (project.value === "" && mode.value === "discover") ||
+    (project.value !== "" && accepted.checked && lessonParts().some(input => input.checked));
   const consent = () => choices.every(enabled) && lessonReady();
   const startLabel = preflight ? "Review offline check" : "Start Gemini Live";
 
@@ -65,6 +64,7 @@
 
   function clearChoices() {
     for (const input of choices) setPermission(input, false);
+    if (accepted) accepted.checked = false;
     start.disabled = true;
   }
 
@@ -263,10 +263,11 @@
     const fields = { attempt: crypto.randomUUID(), choice: model.value,
       eligible: enabled(eligible), microphone: enabled(mic), camera: video && enabled(camera) };
     if (household) Object.assign(fields, { household: true, disclosure: enabled(disclosure) });
-    else if (video) Object.assign(fields, { accepted: enabled(accepted), disclosure: enabled(disclosure),
+    else if (video) Object.assign(fields, { accepted: !!accepted.checked, disclosure: enabled(disclosure),
       parts: lessonParts().filter(input => input.checked).map(input => input.value) });
-    if (project?.value) fields.studio = {
-      project: project.value, step: Number(step().value), mode: mode.value, goal: goal.value.trim(),
+    if (project) fields.studio = {
+      project: project.value || null, step: project.value ? Number(step().value) : null,
+      mode: mode.value, goal: goal.value.trim(),
     };
     if (preflight) {
       start.disabled = mic.disabled = eligible.disabled = true;
@@ -475,7 +476,7 @@
   });
 
   if (video) window.addEventListener("boardbuddy-phone-ended", () => finish(current));
-  for (const input of [...choices, ...parts, model]) {
+  for (const input of [...choices, ...parts, model, ...(accepted ? [accepted] : [])]) {
     input.addEventListener("change", () => {
       if (project && parts.includes(input)) return changeLesson();
       if (input === accepted && input.checked && lessonReady()) {
