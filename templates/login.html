@@ -5,6 +5,10 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#f5f4ef">
   <title>Sign in | BoardBuddy</title>
+  {% if launch_login %}
+  <meta name="csrf-token" content="{{ csrf_token() }}">
+  <script src="{{ url_for('static', filename='evaluation-login.js') }}" defer></script>
+  {% endif %}
   <link rel="stylesheet" href="{{ url_for('static', filename='styles.css') }}">
 </head>
 <body>
@@ -19,6 +23,14 @@
     <main class="login-main">
       <section class="login-panel" aria-labelledby="login-title">
         <p class="eyebrow">AUTHORIZED ACCESS</p>
+        {% if launch_login %}
+        <h1 id="login-title">Opening your private Studio.</h1>
+        <p id="launch-login-status" role="status">Verifying the one-use launcher link…</p>
+        <p id="launch-login-error" class="login-error" role="alert" hidden>
+          This link expired or was already used. Restart the authorized launcher for a fresh link.
+        </p>
+        <noscript><p class="login-error" role="alert">JavaScript is required to redeem this one-use private login link.</p></noscript>
+        {% else %}
         <h1 id="login-title">Sign in to BoardBuddy.</h1>
         <p class="login-copy">Enter the temporary password shared by the lab owner.</p>
         {% if error %}
@@ -36,6 +48,7 @@
           <button class="primary-button" type="submit">Sign in</button>
         </form>
         <p class="login-footnote">Use only the HTTPS link provided by the lab owner. Do not share the password in a public channel.</p>
+        {% endif %}
       </section>
     </main>
   </div>

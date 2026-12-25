@@ -136,6 +136,8 @@ Codex connected Copilot's Studio audio row to the existing local session control
 
 Codex investigated the phone preview timers and added offline QR, heartbeat, permission and connection tests. Studio starts its preview timer upon receiving the answer. Phone capture retains its original independent deadline. No extra third-party code or assets were used.
 
+For the DevFest demonstration launcher and passwordless Studio handoff, Codex consolidated operator review into one explicit offline preparation confirmation and documented the existing Codespaces region secret, single-use login flow and Start-gated Live session. No external code, assets, dependencies, provider requests or Render settings were added or changed.
+
 Codex reproduced a delayed anonymous response clearing the rotated phone cookie using Flask's test client. The session fix, post-redemption camera-role check and deleted-room cleanup use existing BoardBuddy code. No additional external material, dependencies or inference were used.
 
 ## December 24 native live transcription

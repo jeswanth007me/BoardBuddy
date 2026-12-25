@@ -1,3 +1,4 @@
+import hashlib
 import hmac
 import json
 import os
@@ -46,6 +47,7 @@ app.config.update(
     SECRET_KEY=os.environ.get("BOARDBUDDY_SECRET_KEY"),
     BOARDBUDDY_PASSWORD=os.environ.get("BOARDBUDDY_PASSWORD"),
     LIVE_EVALUATION=os.getenv("BOARDBUDDY_LIVE_EVALUATION") == "1",
+    LIVE_LINK_LOGIN=os.getenv("BOARDBUDDY_LIVE_LINK_LOGIN") == "1",
     LIVE_HOUSEHOLD=os.getenv("BOARDBUDDY_LIVE_HOUSEHOLD") == "1",
     LIVE_MULTIMODAL=os.getenv("BOARDBUDDY_LIVE_MULTIMODAL") == "1",
     LIVE_PREFLIGHT=os.getenv("BOARDBUDDY_LIVE_PREFLIGHT") == "1",
@@ -65,8 +67,44 @@ if app.config["HOSTED"]:
             or app.config["LIVE_MOCK"] or app.config["OFFLINE_MEDIA"] or app.config["LIVE_PREFLIGHT"]):
         raise RuntimeError("Hosted Studio requires the Gemini adapter with Live and mock modes off.")
 
+if app.config["LIVE_LINK_LOGIN"] and (
+        app.config["HOSTED"] or not app.config["LIVE_EVALUATION"]
+        or not app.config["LIVE_MULTIMODAL"] or app.config["LIVE_PREFLIGHT"]
+        or app.config["LIVE_MOCK"] or app.config["OFFLINE_MEDIA"] or app.config["DEBUG"]
+        or os.getenv("BOARDBUDDY_LIVE_CODESPACES") != "1"
+        or not re.fullmatch(r"[0-9a-f]{64}", os.getenv("BOARDBUDDY_LIVE_LOGIN_TOKEN_HASH", ""))):
+    raise RuntimeError("One-time login links are only valid for a configured private Codespaces Live run.")
+
 if app.config["IMAGE_PROVIDER"] not in ("ollama", "gemini"):
     raise RuntimeError("BOARDBUDDY_AI_PROVIDER must be ollama or gemini.")
+
+
+class EvaluationLogin:
+    def __init__(self, token_hash=None, lifetime=300, clock=time.monotonic):
+        configured_hash = token_hash if token_hash is not None else os.getenv("BOARDBUDDY_LIVE_LOGIN_TOKEN_HASH", "")
+        self.configured = bool(re.fullmatch(r"[0-9a-f]{64}", configured_hash))
+        self._token_hash = configured_hash if self.configured else None
+        self._expires = clock() + lifetime
+        self._clock = clock
+        self._used = False
+        self._lock = threading.Lock()
+
+    def available(self):
+        with self._lock:
+            return self.configured and not self._used and self._clock() < self._expires
+
+    def consume(self, token):
+        if not isinstance(token, str) or not re.fullmatch(r"[A-Za-z0-9_-]{43}", token):
+            return False
+        candidate = hashlib.sha256(token.encode("ascii")).hexdigest()
+        with self._lock:
+            if (not self.configured or self._used or self._clock() >= self._expires
+                    or not hmac.compare_digest(self._token_hash or "", candidate)):
+                return False
+            self._used = True
+            self._token_hash = None
+            os.environ.pop("BOARDBUDDY_LIVE_LOGIN_TOKEN_HASH", None)
+            return True
 
 
 class BoardBuddySession(CallbackDict, SessionMixin):
@@ -396,7 +434,9 @@ def enforce_csrf():
     if request.method not in {"POST", "PUT", "PATCH", "DELETE"}:
         return None
     lab = request.endpoint == "live_evaluation"
-    if request.endpoint != "login" and not request_is_authenticated() and not phone_access():
+    unauthenticated_login = request.endpoint == "login" or (
+        request.endpoint == "evaluation_login" and live_link_login_mode())
+    if not unauthenticated_login and not request_is_authenticated() and not phone_access():
         if lab:
             return lab_error("authentication", 401)
         if request.path.startswith("/api/"):
@@ -416,6 +456,7 @@ def enforce_csrf():
 
 
 EVALUATION = live.Evaluation()
+LIVE_LOGIN = EvaluationLogin()
 PHONE_LINKS = PhoneLinks(seconds=app.config["OFFLINE_MINUTES"] * 60)
 
 
@@ -472,7 +513,8 @@ def isolate_evaluation():
             if not session.get("phone_invite"):
                 abort(403)
         return
-    if request.endpoint not in {"login", "monitor", "live_evaluation"}:
+    if (request.endpoint not in {"login", "monitor", "live_evaluation"}
+            and not (request.endpoint == "evaluation_login" and live_link_login_mode())):
         abort(403)
     if request_is_authenticated() and session.get("evaluator") is not True:
         if request.endpoint == "live_evaluation":
@@ -715,14 +757,70 @@ def offline_link():
     return jsonify(result)
 
 
+@app.post("/api/evaluation/login")
+def evaluation_login():
+    def reply(payload, status):
+        response = jsonify(payload)
+        response.status_code = status
+        response.headers["Cache-Control"] = "no-store"
+        return response
+
+    if not live_link_login_mode():
+        return reply({"error": "Login link unavailable."}, 403)
+    if not evaluation_origin_matches("login"):
+        return reply({"error": "Login link unavailable."}, 403)
+    if request_is_authenticated():
+        return reply({"error": "Already signed in."}, 409)
+
+    client_ip = request.remote_addr or "unknown"
+    locked, retry_after = login_throttle_state(client_ip)
+    if locked:
+        response = reply({"error": "Login link unavailable."}, 429)
+        response.headers["Retry-After"] = str(retry_after)
+        return response
+    if (request.content_length is None or request.content_length > 1024
+            or not request.is_json):
+        record_login_failure(client_ip)
+        return reply({"error": "Login link unavailable."}, 401)
+    try:
+        data = request.get_json(silent=True)
+    except RecursionError:
+        data = None
+    if (not isinstance(data, dict) or set(data) != {"ticket"}
+            or not LIVE_LOGIN.consume(data.get("ticket"))):
+        record_login_failure(client_ip)
+        return reply({"error": "Login link unavailable."}, 401)
+
+    LOGIN_FAILURES.pop(client_ip, None)
+    session.clear()
+    app.session_interface.regenerate(session)
+    session["authenticated"] = True
+    session["evaluator"] = True
+    session["csrf_token"] = secrets.token_urlsafe(32)
+    session.permanent = True
+    return reply({"next": url_for("monitor")}, 200)
+
+
 @app.route("/login", methods=["GET", "POST"])
 def login():
     if request_is_authenticated():
         return redirect(url_for("index"))
 
+    launch_login = live_link_login_mode()
     next_path = safe_return_path(request.args.get("next") or request.form.get("next"))
     if request.method == "GET":
-        return render_template("login.html", next_path=next_path)
+        response = make_response(render_template(
+            "login.html", next_path=next_path, launch_login=launch_login))
+        if launch_login:
+            response.headers["Cache-Control"] = "no-store"
+            response.headers["Referrer-Policy"] = "same-origin"
+        return response
+    if launch_login:
+        response = make_response(render_template(
+            "login.html", next_path=next_path, launch_login=True), 403)
+        response.headers["Cache-Control"] = "no-store"
+        response.headers["Referrer-Policy"] = "same-origin"
+        return response
 
     client_ip = request.remote_addr or "unknown"
     locked, retry_after = login_throttle_state(client_ip)
@@ -1946,6 +2044,17 @@ def codespaces_origin():
     return target if target == os.getenv("BOARDBUDDY_LIVE_ORIGIN") else None
 
 
+def live_link_login_mode():
+    return (
+        app.config["LIVE_LINK_LOGIN"] and app.config["LIVE_EVALUATION"]
+        and app.config["LIVE_MULTIMODAL"] and not app.config["LIVE_PREFLIGHT"]
+        and not app.config["LIVE_MOCK"] and not app.config["OFFLINE_MEDIA"]
+        and not app.config["DEBUG"]
+        and not app.config["HOSTED"] and LIVE_LOGIN.configured
+        and codespaces_origin() is not None
+    )
+
+
 def lab_metrics():
     raw = request.headers.get("X-Lab-Metrics", "")
     if not raw or len(raw) > 512:
@@ -1971,7 +2080,7 @@ def lab_metrics():
     return clean
 
 
-def evaluation_origin_matches():
+def evaluation_origin_matches(page="monitor"):
     expected = os.environ["BOARDBUDDY_LIVE_ORIGIN"]
     origin = request.headers.get("Origin")
     if os.getenv("BOARDBUDDY_LIVE_CODESPACES") != "1":
@@ -1987,7 +2096,7 @@ def evaluation_origin_matches():
         forwarded_host=request.headers.get("X-Forwarded-Host") == expected[8:],
         forwarded_https=request.headers.get("X-Forwarded-Proto") == "https",
         same_origin=request.headers.get("Sec-Fetch-Site") == "same-origin",
-        referrer=request.headers.get("Referer") == expected + "/monitor",
+        referrer=request.headers.get("Referer") == expected + f"/{page}",
     )
     request.environ["boardbuddy.checks"] = checks
     return all(checks.values())
@@ -2141,7 +2250,9 @@ def serve_evaluation(server):
         EVALUATION.disarm(force=True)
         server.server_close()
         app.session_interface.sessions.clear()
-        for key in ("BOARDBUDDY_LIVE_APPROVED", "BOARDBUDDY_EVALUATOR_PASSWORD", "GEMINI_API_KEY"):
+        for key in ("BOARDBUDDY_LIVE_APPROVED", "BOARDBUDDY_EVALUATOR_PASSWORD",
+                    "BOARDBUDDY_LIVE_LOGIN_TOKEN_HASH", "BOARDBUDDY_LIVE_LINK_LOGIN",
+                    "GEMINI_API_KEY"):
             os.environ.pop(key, None)
 
 
